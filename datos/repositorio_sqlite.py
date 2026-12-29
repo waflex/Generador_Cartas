@@ -8,6 +8,7 @@ import config as app_config
 import generar_cartas as g
 
 from . import db
+from .editor import EditorDatos
 from .fechas import parsear_rango_fechas, sugerir_periodo
 from .importadores import Importador
 from .migraciones import asegurar_esquema
@@ -20,6 +21,7 @@ class Repositorio:
         self.con = db.conectar(self.config)
         asegurar_esquema(self.con)
         self.importador = Importador(self.con)
+        self.editor = EditorDatos(self.con)
 
     def cerrar(self):
         try:
@@ -542,6 +544,85 @@ class Repositorio:
             (importacion_id,),
         )
         return [dict(fila) for fila in filas]
+
+    # ------------------------------------------------------------------
+    # Edicion directa de datos
+    # ------------------------------------------------------------------
+    def listar_rotaciones_admin(self, carrera="", texto=""):
+        return self.editor.listar_rotaciones(carrera, texto)
+
+    def obtener_rotacion(self, rotacion_id):
+        return self.editor.obtener_rotacion(rotacion_id)
+
+    def crear_rotacion(self, *args, **kwargs):
+        return self.editor.crear_rotacion(*args, **kwargs)
+
+    def actualizar_rotacion(self, *args, **kwargs):
+        return self.editor.actualizar_rotacion(*args, **kwargs)
+
+    def eliminar_rotacion(self, rotacion_id):
+        return self.editor.eliminar_rotacion(rotacion_id)
+
+    def listar_alumnos_selector(self, carrera_id=None, texto=""):
+        return self.editor.alumnos(carrera_id, texto)
+
+    def listar_campos_selector(self, carrera_id=None, texto=""):
+        return self.editor.campos(carrera_id, texto=texto)
+
+    def obtener_alumno(self, alumno_id):
+        return self.editor.obtener_alumno(alumno_id)
+
+    def contar_asignaciones_alumno(self, alumno_id):
+        return self.editor.contar_asignaciones_alumno(alumno_id)
+
+    def crear_alumno(self, *args, **kwargs):
+        return self.editor.crear_alumno(*args, **kwargs)
+
+    def actualizar_alumno(self, *args, **kwargs):
+        return self.editor.actualizar_alumno(*args, **kwargs)
+
+    def eliminar_alumno(self, alumno_id):
+        return self.editor.eliminar_alumno(alumno_id)
+
+    def listar_campos_admin(self, carrera="", centro_id=None, texto=""):
+        carrera_id = self._carrera_id(carrera) if carrera else None
+        return self.editor.campos(carrera_id, centro_id, texto)
+
+    def obtener_campo(self, campo_id):
+        return self.editor.obtener_campo(campo_id)
+
+    def crear_campo(self, *args, **kwargs):
+        return self.editor.crear_campo(*args, **kwargs)
+
+    def actualizar_campo(self, *args, **kwargs):
+        return self.editor.actualizar_campo(*args, **kwargs)
+
+    def eliminar_campo(self, campo_id):
+        return self.editor.eliminar_campo(campo_id)
+
+    def obtener_tutor(self, tutor_id):
+        return self.editor.obtener_tutor(tutor_id)
+
+    def crear_tutor(self, *args, **kwargs):
+        return self.editor.crear_tutor(*args, **kwargs)
+
+    def actualizar_tutor(self, *args, **kwargs):
+        return self.editor.actualizar_tutor(*args, **kwargs)
+
+    def eliminar_tutor(self, tutor_id):
+        return self.editor.eliminar_tutor(tutor_id)
+
+    def obtener_centro(self, centro_id):
+        return self.editor.obtener_centro(centro_id)
+
+    def crear_centro(self, *args, **kwargs):
+        return self.editor.crear_centro(*args, **kwargs)
+
+    def actualizar_centro(self, *args, **kwargs):
+        return self.editor.actualizar_centro(*args, **kwargs)
+
+    def eliminar_centro(self, centro_id):
+        return self.editor.eliminar_centro(centro_id)
 
     # ------------------------------------------------------------------
     # Importacion y respaldo

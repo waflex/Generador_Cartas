@@ -78,8 +78,10 @@ El boton `Base de datos` de la barra superior permite:
 - Crear respaldos en `data/backups/`.
 - Exportar las tablas principales a Excel.
 - Revisar el historial de importaciones.
-- Abrir el `Explorador de datos` para consultar alumnos, carreras, centros
-  clinicos, tutores y catalogo con filtros y exportacion de la vista.
+- Abrir el `Explorador de datos` para consultar alumnos, rotaciones, carreras,
+  campos clinicos, centros, tutores y catalogo con filtros y exportacion.
+- Crear, editar y eliminar alumnos, rotaciones, campos clinicos, centros y
+  tutores desde el explorador. Las carreras y el catalogo son de solo lectura.
 
 La carrera de cada alumno se detecta desde una columna `Carrera`, `Escuela` o
 `Programa` del listado; si no existe, se intenta reconocer desde el nombre del
@@ -107,6 +109,12 @@ pendiente y se informa en las incidencias de la importacion.
 6. Usar `Explorar datos` para auditar lo importado. Los filtros por carrera y
    centro se aplican a todas las vistas; `Exportar vista` guarda solo las filas
    visibles.
+
+En el explorador se puede hacer doble clic sobre una fila o usar `Editar`.
+`Nuevo` y `Eliminar` estan disponibles para alumnos, rotaciones, campos
+clinicos, centros y tutores. Al editar una rotacion se administran tambien sus
+alumnos y campos asignados. No se permite eliminar tutores, centros o campos
+que sigan vinculados al catalogo o a asignaciones.
 
 Si un campo clinico no tiene centro en el catalogo, los alumnos aparecen bajo
 el filtro `Sin centro (campo no catalogado)`. Tambien se puede volver al modo

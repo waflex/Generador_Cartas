@@ -36,7 +36,10 @@ COLOR_SIDEBAR = "#0F172A"
 COLOR_SIDEBAR_TARJETA = "#1E293B"
 FUENTE = "Segoe UI"
 
-VISTAS_DATOS = ("Alumnos", "Carreras", "Centros clinicos", "Tutores", "Catalogo")
+VISTAS_DATOS = (
+    "Alumnos", "Rotaciones", "Carreras", "Campos clinicos",
+    "Centros clinicos", "Tutores", "Catalogo",
+)
 COLUMNAS_DATOS = {
     "Alumnos": (
         ("rut", "RUT", 110),
@@ -47,6 +50,24 @@ COLUMNAS_DATOS = {
         ("tipo", "Tipo", 130),
         ("asignaciones", "Asignaciones", 90),
         ("periodos", "Periodos", 110),
+    ),
+    "Rotaciones": (
+        ("periodo", "Periodo", 100),
+        ("carrera", "Carrera", 150),
+        ("codigo", "Rotacion", 90),
+        ("fecha_inicio", "Inicio", 100),
+        ("fecha_fin", "Termino", 100),
+        ("fecha_texto", "Texto de fechas", 240),
+        ("asignaciones", "Alumnos", 80),
+    ),
+    "Campos clinicos": (
+        ("carrera", "Carrera", 150),
+        ("nombre", "Campo clinico", 300),
+        ("nombre_corto", "Nombre corto", 150),
+        ("centros", "Centros", 75),
+        ("tutores", "Tutores", 75),
+        ("asignaciones", "Asignaciones", 90),
+        ("catalogo", "Catalogo", 80),
     ),
     "Carreras": (
         ("nombre", "Carrera", 240),
@@ -1090,7 +1111,7 @@ class Aplicacion:
             values=VISTAS_DATOS, state="readonly", width=18,
         )
         combo_vista.grid(row=0, column=1, sticky="w", padx=(0, 16), pady=(12, 6))
-        combo_vista.bind("<<ComboboxSelected>>", lambda _e: self._refrescar_datos())
+        combo_vista.bind("<<ComboboxSelected>>", self._cambiar_vista_datos)
 
         tk.Label(
             filtros, text="Carrera", bg=COLOR_TARJETA, fg=COLOR_TEXTO,
@@ -1164,6 +1185,9 @@ class Aplicacion:
         self.arbol_datos.configure(
             yscrollcommand=barra_v.set, xscrollcommand=barra_h.set
         )
+        self.arbol_datos.bind(
+            "<Double-1>", self._editar_dato_seleccionado
+        )
 
         pie = tk.Frame(ventana, bg=COLOR_FONDO)
         pie.pack(fill="x", padx=20, pady=(0, 14))
@@ -1171,11 +1195,28 @@ class Aplicacion:
             pie, text="Exportar vista", style="Accent.TButton",
             command=self._exportar_datos,
         ).pack(side="right")
+        ttk.Button(
+            pie, text="Actualizar", style="Small.TButton",
+            command=self._refrescar_datos_si_abierto,
+        ).pack(side="right", padx=(0, 8))
+        ttk.Button(
+            pie, text="Eliminar", style="Small.TButton",
+            command=self._eliminar_dato_seleccionado,
+        ).pack(side="right", padx=(0, 8))
+        ttk.Button(
+            pie, text="Editar", style="Small.TButton",
+            command=self._editar_dato_seleccionado,
+        ).pack(side="right", padx=(0, 8))
+        ttk.Button(
+            pie, text="Nuevo", style="Small.TButton",
+            command=self._nuevo_dato,
+        ).pack(side="right", padx=(0, 8))
         self._tip(
             pie,
-            "Los filtros se aplican a todas las vistas. Los alumnos se "
-            "relacionan con un centro mediante su campo clinico en el catalogo.",
-            wraplength=760,
+            "Doble clic o Editar para modificar una fila. Carreras y Catalogo "
+            "son de solo lectura; los alumnos se relacionan con un centro "
+            "mediante su campo clinico en el catalogo.",
+            wraplength=680,
         ).pack(side="left", fill="x", expand=True, padx=(0, 12))
 
         self._refrescar_opciones_datos()
@@ -1195,6 +1236,15 @@ class Aplicacion:
         self.lbl_datos_conteo = None
         self.columnas_datos = []
         self.filas_datos = []
+
+    def _vista_usa_centro(self):
+        return self.var_datos_vista.get() != "Rotaciones"
+
+    def _cambiar_vista_datos(self, _evento=None):
+        if not self._vista_usa_centro():
+            self.var_datos_centro.set("Todos")
+        self._refrescar_opciones_datos()
+        self._refrescar_datos()
 
     def _cambiar_carrera_datos(self, _evento=None):
         self._refrescar_opciones_datos()
@@ -1248,6 +1298,9 @@ class Aplicacion:
         self.combo_datos_centro["values"] = valores_centro
         if self.var_datos_centro.get() not in valores_centro:
             self.var_datos_centro.set("Todos")
+        self.combo_datos_centro.configure(
+            state="readonly" if self._vista_usa_centro() else "disabled"
+        )
 
     def _programar_filtro_datos(self, _evento=None):
         if self.datos_after is not None:
@@ -1284,8 +1337,14 @@ class Aplicacion:
         try:
             if vista == "Alumnos":
                 filas = self.repo.listar_alumnos(carrera, centro_id, texto)
+            elif vista == "Rotaciones":
+                filas = self.repo.listar_rotaciones_admin(carrera, texto)
             elif vista == "Carreras":
                 filas = self.repo.listar_carreras(centro_id, texto)
+            elif vista == "Campos clinicos":
+                filas = self.repo.listar_campos_admin(
+                    carrera, centro_id, texto
+                )
             elif vista == "Centros clinicos":
                 filas = self.repo.listar_centros(carrera, centro_id, texto)
             elif vista == "Tutores":
@@ -1316,10 +1375,13 @@ class Aplicacion:
             )
         self.arbol_datos.delete(*self.arbol_datos.get_children())
         for fila in filas:
-            self.arbol_datos.insert(
-                "", "end",
-                values=[self._valor_dato(fila, clave) for clave in claves],
-            )
+            valores = [self._valor_dato(fila, clave) for clave in claves]
+            if fila.get("id") is not None:
+                self.arbol_datos.insert(
+                    "", "end", iid=str(fila["id"]), values=valores
+                )
+            else:
+                self.arbol_datos.insert("", "end", values=valores)
         if self.lbl_datos_conteo is not None:
             self.lbl_datos_conteo.config(text=f"{len(filas)} resultados")
 
@@ -1351,6 +1413,671 @@ class Aplicacion:
             messagebox.showerror("No se pudo exportar", str(e))
             return
         messagebox.showinfo("Vista exportada", str(ruta))
+
+    # ------------------------------------------------------------------
+    # EDICION DE DATOS DEL EXPLORADOR
+    # ------------------------------------------------------------------
+    def _ventana_formulario(self, titulo, ancho=680, alto=560):
+        ventana = tk.Toplevel(self.ventana_datos or self.root)
+        ventana.title(titulo)
+        ventana.geometry(f"{ancho}x{alto}")
+        ventana.minsize(520, 360)
+        ventana.configure(bg=COLOR_FONDO)
+        ventana.transient(self.ventana_datos or self.root)
+        ventana.grab_set()
+        cuerpo = tk.Frame(
+            ventana, bg=COLOR_TARJETA, highlightbackground=COLOR_BORDE,
+            highlightthickness=1,
+        )
+        cuerpo.pack(fill="both", expand=True, padx=18, pady=(18, 8))
+        cuerpo.columnconfigure(1, weight=1)
+        pie = tk.Frame(ventana, bg=COLOR_FONDO)
+        pie.pack(fill="x", padx=18, pady=(0, 16))
+        return ventana, cuerpo, pie
+
+    def _form_campo_texto(self, padre, fila, texto, variable):
+        tk.Label(
+            padre, text=texto, bg=COLOR_TARJETA, fg=COLOR_TEXTO,
+            font=(FUENTE, 9, "bold"),
+        ).grid(row=fila, column=0, sticky="w", padx=(14, 10), pady=6)
+        entrada = ttk.Entry(padre, textvariable=variable)
+        entrada.grid(row=fila, column=1, sticky="ew", padx=(0, 14), pady=6)
+        return entrada
+
+    def _form_combo(self, padre, fila, texto, variable, valores, estado="readonly"):
+        tk.Label(
+            padre, text=texto, bg=COLOR_TARJETA, fg=COLOR_TEXTO,
+            font=(FUENTE, 9, "bold"),
+        ).grid(row=fila, column=0, sticky="w", padx=(14, 10), pady=6)
+        combo = ttk.Combobox(
+            padre, textvariable=variable, values=valores, state=estado
+        )
+        combo.grid(row=fila, column=1, sticky="ew", padx=(0, 14), pady=6)
+        return combo
+
+    def _carreras_formulario(self):
+        return self.repo.listar_carreras()
+
+    def _mapa_carreras(self):
+        return {
+            g.normalizar(fila["nombre"]): fila["id"]
+            for fila in self.repo.listar_carreras()
+        }
+
+    def _despues_cambio_datos(self):
+        self._refrescar_datos_si_abierto()
+        try:
+            self._refrescar_bd()
+        except Exception:
+            pass
+        if self._usar_bd():
+            self._recargar_rotaciones()
+        self._actualizar_resumen()
+
+    def _dato_seleccionado(self):
+        if self.arbol_datos is None or not self.arbol_datos.winfo_exists():
+            return None, None
+        seleccion = self.arbol_datos.selection()
+        if not seleccion:
+            messagebox.showinfo(
+                "Sin seleccion", "Selecciona una fila de la vista actual."
+            )
+            return None, None
+        return self.var_datos_vista.get(), int(seleccion[0])
+
+    def _editar_dato_seleccionado(self, evento=None):
+        if evento is not None and self.arbol_datos is not None:
+            fila = self.arbol_datos.identify_row(evento.y)
+            if not fila:
+                return
+            self.arbol_datos.selection_set(fila)
+        vista, dato_id = self._dato_seleccionado()
+        if dato_id is None:
+            return
+        if vista == "Alumnos":
+            self._form_alumno(dato_id)
+        elif vista == "Rotaciones":
+            self._form_rotacion(dato_id)
+        elif vista == "Campos clinicos":
+            self._form_campo(dato_id)
+        elif vista == "Centros clinicos":
+            self._form_centro(dato_id)
+        elif vista == "Tutores":
+            self._form_tutor(dato_id)
+        else:
+            messagebox.showinfo(
+                "Vista de solo lectura",
+                "Esta vista se actualiza mediante importacion o desde "
+                "Centros, Tutores y Campos clinicos.",
+            )
+
+    def _nuevo_dato(self):
+        if self.arbol_datos is None:
+            return
+        vista = self.var_datos_vista.get()
+        if vista == "Alumnos":
+            self._form_alumno()
+        elif vista == "Rotaciones":
+            self._form_rotacion()
+        elif vista == "Campos clinicos":
+            self._form_campo()
+        elif vista == "Centros clinicos":
+            self._form_centro()
+        elif vista == "Tutores":
+            self._form_tutor()
+        else:
+            messagebox.showinfo(
+                "Vista de solo lectura",
+                "Para agregar datos usa Alumnos, Rotaciones, Campos, "
+                "Centros o Tutores.",
+            )
+
+    def _eliminar_dato_seleccionado(self):
+        vista, dato_id = self._dato_seleccionado()
+        if dato_id is None:
+            return
+        try:
+            if vista == "Alumnos":
+                alumno = self.repo.obtener_alumno(dato_id)
+                asignaciones = self.repo.contar_asignaciones_alumno(dato_id)
+                detalle = (
+                    f"\n\nTambien se eliminaran {asignaciones} asignaciones."
+                    if asignaciones else ""
+                )
+                if not messagebox.askyesno(
+                    "Eliminar alumno",
+                    f"Eliminar a {alumno['nombre']}?{detalle}",
+                ):
+                    return
+                self.repo.eliminar_alumno(dato_id)
+            elif vista == "Rotaciones":
+                rotacion = self.repo.obtener_rotacion(dato_id)
+                if not messagebox.askyesno(
+                    "Eliminar rotacion",
+                    f"Eliminar {rotacion['codigo']} de "
+                    f"{rotacion['periodo']}?\n\n"
+                    f"Se eliminaran {len(rotacion['asignaciones'])} asignaciones.",
+                ):
+                    return
+                self.repo.eliminar_rotacion(dato_id)
+            elif vista == "Campos clinicos":
+                campo = self.repo.obtener_campo(dato_id)
+                if not messagebox.askyesno(
+                    "Eliminar campo",
+                    f"Eliminar el campo {campo['nombre']}?",
+                ):
+                    return
+                self.repo.eliminar_campo(dato_id)
+            elif vista == "Centros clinicos":
+                centro = self.repo.obtener_centro(dato_id)
+                if not messagebox.askyesno(
+                    "Eliminar centro",
+                    f"Eliminar el centro {centro['nombre']}?",
+                ):
+                    return
+                self.repo.eliminar_centro(dato_id)
+            elif vista == "Tutores":
+                tutor = self.repo.obtener_tutor(dato_id)
+                if not messagebox.askyesno(
+                    "Eliminar tutor",
+                    f"Eliminar a {tutor['nombre']}?",
+                ):
+                    return
+                self.repo.eliminar_tutor(dato_id)
+            else:
+                messagebox.showinfo(
+                    "Vista de solo lectura",
+                    "Esta vista no permite eliminacion directa.",
+                )
+                return
+        except Exception as e:
+            messagebox.showerror("No se pudo eliminar", str(e))
+            return
+        self._agregar_log(f"Registro eliminado desde el explorador: {vista} {dato_id}")
+        self._despues_cambio_datos()
+
+    def _form_alumno(self, alumno_id=None):
+        alumno = (
+            self.repo.obtener_alumno(alumno_id) if alumno_id is not None
+            else None
+        )
+        carreras = self._carreras_formulario()
+        if not carreras:
+            messagebox.showwarning(
+                "Sin carreras", "Primero importa o crea una carrera."
+            )
+            return
+        nombres = [fila["nombre"] for fila in carreras]
+        mapa = {g.normalizar(fila["nombre"]): fila["id"] for fila in carreras}
+        carrera_actual = (
+            alumno["carrera"] if alumno
+            else (
+                self.var_datos_carrera.get()
+                if self.var_datos_carrera.get() != "Todas"
+                else nombres[0]
+            )
+        )
+        var_carrera = tk.StringVar(value=carrera_actual)
+        var_rut = tk.StringVar(value=alumno["rut"] if alumno else "")
+        var_nombre = tk.StringVar(value=alumno["nombre"] if alumno else "")
+        var_correo = tk.StringVar(value=alumno["correo"] if alumno else "")
+        var_area = tk.StringVar(value=alumno["area"] if alumno else "")
+        var_tipo = tk.StringVar(value=alumno["tipo"] if alumno else "")
+
+        ventana, cuerpo, pie = self._ventana_formulario(
+            "Editar alumno" if alumno else "Nuevo alumno", alto=440
+        )
+        combo_carrera = self._form_combo(
+            cuerpo, 0, "Carrera", var_carrera, nombres
+        )
+        if alumno:
+            combo_carrera.configure(state="disabled")
+        self._form_campo_texto(cuerpo, 1, "RUT", var_rut)
+        self._form_campo_texto(cuerpo, 2, "Nombre", var_nombre)
+        self._form_campo_texto(cuerpo, 3, "Correo", var_correo)
+        self._form_campo_texto(cuerpo, 4, "Area", var_area)
+        self._form_campo_texto(cuerpo, 5, "Tipo", var_tipo)
+
+        def guardar():
+            try:
+                carrera_id = mapa.get(g.normalizar(var_carrera.get()))
+                if not carrera_id:
+                    raise ValueError("Selecciona una carrera valida.")
+                if alumno:
+                    self.repo.actualizar_alumno(
+                        alumno_id, var_rut.get(), var_nombre.get(),
+                        var_correo.get(), var_area.get(), var_tipo.get(),
+                    )
+                else:
+                    self.repo.crear_alumno(
+                        carrera_id, var_rut.get(), var_nombre.get(),
+                        var_correo.get(), var_area.get(), var_tipo.get(),
+                    )
+            except Exception as e:
+                messagebox.showerror("No se pudo guardar", str(e), parent=ventana)
+                return
+            ventana.destroy()
+            self._despues_cambio_datos()
+
+        ttk.Button(
+            pie, text="Cancelar", style="Small.TButton",
+            command=ventana.destroy,
+        ).pack(side="right", padx=(0, 8))
+        ttk.Button(
+            pie, text="Guardar", style="Accent.TButton", command=guardar
+        ).pack(side="right")
+
+    def _form_tutor(self, tutor_id=None):
+        tutor = self.repo.obtener_tutor(tutor_id) if tutor_id else None
+        var_nombre = tk.StringVar(value=tutor["nombre"] if tutor else "")
+        var_correo = tk.StringVar(value=tutor["correo"] if tutor else "")
+        var_origen = tk.StringVar(
+            value=tutor["correo_origen"] if tutor else ""
+        )
+        ventana, cuerpo, pie = self._ventana_formulario(
+            "Editar tutor" if tutor else "Nuevo tutor", alto=300
+        )
+        self._form_campo_texto(cuerpo, 0, "Nombre", var_nombre)
+        self._form_campo_texto(cuerpo, 1, "Correo", var_correo)
+        self._form_combo(
+            cuerpo, 2, "Origen", var_origen,
+            ("", "Correo_Tutor", "Tutor", "Contacto", "Manual"), "normal",
+        )
+
+        def guardar():
+            try:
+                if tutor:
+                    self.repo.actualizar_tutor(
+                        tutor_id, var_nombre.get(), var_correo.get(),
+                        var_origen.get(),
+                    )
+                else:
+                    self.repo.crear_tutor(
+                        var_nombre.get(), var_correo.get(), var_origen.get()
+                    )
+            except Exception as e:
+                messagebox.showerror("No se pudo guardar", str(e), parent=ventana)
+                return
+            ventana.destroy()
+            self._despues_cambio_datos()
+
+        ttk.Button(
+            pie, text="Cancelar", style="Small.TButton",
+            command=ventana.destroy,
+        ).pack(side="right", padx=(0, 8))
+        ttk.Button(
+            pie, text="Guardar", style="Accent.TButton", command=guardar
+        ).pack(side="right")
+
+    def _form_centro(self, centro_id=None):
+        centro = self.repo.obtener_centro(centro_id) if centro_id else None
+        var_nombre = tk.StringVar(value=centro["nombre"] if centro else "")
+        var_direccion = tk.StringVar(
+            value=centro["direccion"] if centro else ""
+        )
+        var_contacto = tk.StringVar(value=centro["contacto"] if centro else "")
+        var_hora = tk.StringVar(
+            value=centro["hora_ingreso"] if centro else ""
+        )
+        ventana, cuerpo, pie = self._ventana_formulario(
+            "Editar centro" if centro else "Nuevo centro", alto=340
+        )
+        self._form_campo_texto(cuerpo, 0, "Nombre", var_nombre)
+        self._form_campo_texto(cuerpo, 1, "Direccion", var_direccion)
+        self._form_campo_texto(cuerpo, 2, "Contacto", var_contacto)
+        self._form_campo_texto(cuerpo, 3, "Hora ingreso", var_hora)
+
+        def guardar():
+            try:
+                if centro:
+                    self.repo.actualizar_centro(
+                        centro_id, var_nombre.get(), var_direccion.get(),
+                        var_contacto.get(), var_hora.get(),
+                    )
+                else:
+                    self.repo.crear_centro(
+                        var_nombre.get(), var_direccion.get(),
+                        var_contacto.get(), var_hora.get(),
+                    )
+            except Exception as e:
+                messagebox.showerror("No se pudo guardar", str(e), parent=ventana)
+                return
+            ventana.destroy()
+            self._despues_cambio_datos()
+
+        ttk.Button(
+            pie, text="Cancelar", style="Small.TButton",
+            command=ventana.destroy,
+        ).pack(side="right", padx=(0, 8))
+        ttk.Button(
+            pie, text="Guardar", style="Accent.TButton", command=guardar
+        ).pack(side="right")
+
+    def _form_campo(self, campo_id=None):
+        campo = self.repo.obtener_campo(campo_id) if campo_id else None
+        carreras = self._carreras_formulario()
+        if not carreras:
+            messagebox.showwarning(
+                "Sin carreras", "Primero importa o crea una carrera."
+            )
+            return
+        nombres = [fila["nombre"] for fila in carreras]
+        mapa = {g.normalizar(fila["nombre"]): fila["id"] for fila in carreras}
+        carrera_actual = (
+            campo["carrera"] if campo
+            else (
+                self.var_datos_carrera.get()
+                if self.var_datos_carrera.get() != "Todas"
+                else nombres[0]
+            )
+        )
+        var_carrera = tk.StringVar(value=carrera_actual)
+        var_nombre = tk.StringVar(value=campo["nombre"] if campo else "")
+        var_corto = tk.StringVar(value=campo["nombre_corto"] if campo else "")
+        ventana, cuerpo, pie = self._ventana_formulario(
+            "Editar campo" if campo else "Nuevo campo", alto=320
+        )
+        combo_carrera = self._form_combo(
+            cuerpo, 0, "Carrera", var_carrera, nombres
+        )
+        if campo:
+            combo_carrera.configure(state="disabled")
+        self._form_campo_texto(cuerpo, 1, "Campo clinico", var_nombre)
+        self._form_campo_texto(cuerpo, 2, "Nombre corto", var_corto)
+
+        def guardar():
+            try:
+                carrera_id = mapa.get(g.normalizar(var_carrera.get()))
+                if not carrera_id:
+                    raise ValueError("Selecciona una carrera valida.")
+                if campo:
+                    self.repo.actualizar_campo(
+                        campo_id, var_nombre.get(), var_corto.get()
+                    )
+                else:
+                    self.repo.crear_campo(
+                        carrera_id, var_nombre.get(), var_corto.get()
+                    )
+            except Exception as e:
+                messagebox.showerror("No se pudo guardar", str(e), parent=ventana)
+                return
+            ventana.destroy()
+            self._despues_cambio_datos()
+
+        ttk.Button(
+            pie, text="Cancelar", style="Small.TButton",
+            command=ventana.destroy,
+        ).pack(side="right", padx=(0, 8))
+        ttk.Button(
+            pie, text="Guardar", style="Accent.TButton", command=guardar
+        ).pack(side="right")
+
+    def _form_rotacion(self, rotacion_id=None):
+        rotacion = (
+            self.repo.obtener_rotacion(rotacion_id) if rotacion_id else None
+        )
+        carreras = self._carreras_formulario()
+        if not carreras:
+            messagebox.showwarning(
+                "Sin carreras", "Primero importa o crea una carrera."
+            )
+            return
+        nombres = [fila["nombre"] for fila in carreras]
+        mapa_carreras = {
+            g.normalizar(fila["nombre"]): fila["id"] for fila in carreras
+        }
+        carrera_actual = (
+            rotacion["carrera"] if rotacion
+            else (
+                self.var_datos_carrera.get()
+                if self.var_datos_carrera.get() != "Todas"
+                else nombres[0]
+            )
+        )
+        periodos = [fila["nombre"] for fila in self.repo.listar_periodos()]
+        var_carrera = tk.StringVar(value=carrera_actual)
+        var_periodo = tk.StringVar(
+            value=rotacion["periodo"] if rotacion else self.var_periodo.get()
+        )
+        var_codigo = tk.StringVar(value=rotacion["codigo"] if rotacion else "")
+        var_inicio = tk.StringVar(
+            value=rotacion["fecha_inicio"] if rotacion else ""
+        )
+        var_fin = tk.StringVar(value=rotacion["fecha_fin"] if rotacion else "")
+        var_texto = tk.StringVar(
+            value=rotacion["fecha_texto"] if rotacion else ""
+        )
+        asignaciones = []
+        if rotacion:
+            asignaciones = [
+                {
+                    "alumno_id": item["alumno_id"],
+                    "campo_id": item["campo_id"],
+                    "alumno": item["alumno"],
+                    "rut": item["rut"],
+                    "campo": item["campo"],
+                    "orden": item.get("orden", 0),
+                }
+                for item in rotacion["asignaciones"]
+            ]
+
+        ventana, cuerpo, pie = self._ventana_formulario(
+            "Editar rotacion" if rotacion else "Nueva rotacion",
+            ancho=780, alto=680,
+        )
+        cuerpo.rowconfigure(7, weight=1)
+        combo_carrera = self._form_combo(
+            cuerpo, 0, "Carrera", var_carrera, nombres
+        )
+        if rotacion:
+            combo_carrera.configure(state="disabled")
+        self._form_combo(
+            cuerpo, 1, "Periodo", var_periodo, periodos, "normal"
+        )
+        self._form_campo_texto(cuerpo, 2, "Codigo", var_codigo)
+        self._form_campo_texto(cuerpo, 3, "Inicio (YYYY-MM-DD)", var_inicio)
+        self._form_campo_texto(cuerpo, 4, "Termino (YYYY-MM-DD)", var_fin)
+        self._form_campo_texto(cuerpo, 5, "Texto de fechas", var_texto)
+
+        tk.Label(
+            cuerpo, text="Alumnos y campos asignados", bg=COLOR_TARJETA,
+            fg=COLOR_TEXTO, font=(FUENTE, 10, "bold"),
+        ).grid(row=6, column=0, columnspan=2, sticky="w", padx=14, pady=(10, 4))
+
+        marco = tk.Frame(cuerpo, bg=COLOR_TARJETA)
+        marco.grid(row=7, column=0, columnspan=2, sticky="nsew", padx=14, pady=(0, 10))
+        marco.columnconfigure(0, weight=1)
+        marco.rowconfigure(0, weight=1)
+        arbol = ttk.Treeview(
+            marco, columns=("alumno", "rut", "campo"),
+            show="headings", height=7, selectmode="browse",
+        )
+        for clave, titulo, ancho in (
+            ("alumno", "Alumno", 250),
+            ("rut", "RUT", 120),
+            ("campo", "Campo clinico", 260),
+        ):
+            arbol.heading(clave, text=titulo, anchor="w")
+            arbol.column(clave, width=ancho, stretch=True, anchor="w")
+        arbol.grid(row=0, column=0, sticky="nsew")
+        barra = ttk.Scrollbar(
+            marco, orient="vertical", command=arbol.yview
+        )
+        barra.grid(row=0, column=1, sticky="ns")
+        arbol.configure(yscrollcommand=barra.set)
+
+        controles = tk.Frame(cuerpo, bg=COLOR_TARJETA)
+        controles.grid(row=8, column=0, columnspan=2, sticky="ew", padx=14)
+        controles.columnconfigure(1, weight=1)
+        controles.columnconfigure(3, weight=1)
+        tk.Label(
+            controles, text="Alumno", bg=COLOR_TARJETA, fg=COLOR_TEXTO,
+            font=(FUENTE, 9, "bold"),
+        ).grid(row=0, column=0, sticky="w", padx=(0, 6))
+        var_alumno = tk.StringVar()
+        combo_alumno = ttk.Combobox(
+            controles, textvariable=var_alumno, state="readonly"
+        )
+        combo_alumno.grid(row=0, column=1, sticky="ew", padx=(0, 10))
+        tk.Label(
+            controles, text="Campo", bg=COLOR_TARJETA, fg=COLOR_TEXTO,
+            font=(FUENTE, 9, "bold"),
+        ).grid(row=0, column=2, sticky="w", padx=(0, 6))
+        var_campo = tk.StringVar()
+        combo_campo = ttk.Combobox(
+            controles, textvariable=var_campo, state="readonly"
+        )
+        combo_campo.grid(row=0, column=3, sticky="ew", padx=(0, 10))
+        botones_asig = tk.Frame(controles, bg=COLOR_TARJETA)
+        botones_asig.grid(row=0, column=4, sticky="e")
+
+        mapa_alumnos = {}
+        mapa_campos = {}
+
+        def render_asignaciones():
+            arbol.delete(*arbol.get_children())
+            for indice, item in enumerate(asignaciones):
+                arbol.insert(
+                    "", "end", iid=str(indice),
+                    values=(item["alumno"], item.get("rut", ""), item["campo"]),
+                )
+
+        def refrescar_selectores(_evento=None):
+            mapa_alumnos.clear()
+            mapa_campos.clear()
+            carrera_id = mapa_carreras.get(g.normalizar(var_carrera.get()))
+            alumnos = (
+                self.repo.listar_alumnos_selector(carrera_id)
+                if carrera_id else []
+            )
+            campos = (
+                self.repo.listar_campos_selector(carrera_id)
+                if carrera_id else []
+            )
+            valores_alumnos = []
+            for alumno in alumnos:
+                display = alumno["nombre"]
+                if alumno.get("rut"):
+                    display = f"{display} ({alumno['rut']})"
+                base = display
+                numero = 2
+                while display in mapa_alumnos:
+                    display = f"{base} #{numero}"
+                    numero += 1
+                mapa_alumnos[display] = alumno
+                valores_alumnos.append(display)
+            valores_campos = []
+            for campo in campos:
+                display = campo["nombre"]
+                base = display
+                numero = 2
+                while display in mapa_campos:
+                    display = f"{base} #{numero}"
+                    numero += 1
+                mapa_campos[display] = campo
+                valores_campos.append(display)
+            combo_alumno["values"] = valores_alumnos
+            combo_campo["values"] = valores_campos
+            var_alumno.set(valores_alumnos[0] if valores_alumnos else "")
+            var_campo.set(valores_campos[0] if valores_campos else "")
+
+        def agregar_asignacion():
+            alumno = mapa_alumnos.get(var_alumno.get())
+            campo = mapa_campos.get(var_campo.get())
+            if not alumno or not campo:
+                messagebox.showwarning(
+                    "Datos incompletos",
+                    "Selecciona un alumno y un campo clinico.",
+                    parent=ventana,
+                )
+                return
+            if any(
+                item["alumno_id"] == alumno["id"]
+                and item["campo_id"] == campo["id"]
+                for item in asignaciones
+            ):
+                messagebox.showinfo(
+                    "Asignacion repetida",
+                    "Ese alumno ya esta asignado a ese campo.",
+                    parent=ventana,
+                )
+                return
+            asignaciones.append(
+                {
+                    "alumno_id": alumno["id"],
+                    "campo_id": campo["id"],
+                    "alumno": alumno["nombre"],
+                    "rut": alumno.get("rut", ""),
+                    "campo": campo["nombre"],
+                    "orden": len(asignaciones),
+                }
+            )
+            render_asignaciones()
+
+        def quitar_asignacion():
+            seleccion = arbol.selection()
+            if not seleccion:
+                return
+            indice = int(seleccion[0])
+            if 0 <= indice < len(asignaciones):
+                asignaciones.pop(indice)
+                render_asignaciones()
+
+        ttk.Button(
+            botones_asig, text="Agregar", style="Small.TButton",
+            command=agregar_asignacion,
+        ).pack(side="left", padx=(0, 6))
+        ttk.Button(
+            botones_asig, text="Quitar", style="Small.TButton",
+            command=quitar_asignacion,
+        ).pack(side="left")
+
+        def cambiar_carrera(_evento=None):
+            if rotacion:
+                return
+            asignaciones.clear()
+            render_asignaciones()
+            refrescar_selectores()
+
+        combo_carrera.bind("<<ComboboxSelected>>", cambiar_carrera)
+
+        def guardar():
+            carrera_id = mapa_carreras.get(g.normalizar(var_carrera.get()))
+            if not carrera_id:
+                messagebox.showerror(
+                    "Carrera invalida", "Selecciona una carrera valida.",
+                    parent=ventana,
+                )
+                return
+            try:
+                if rotacion:
+                    self.repo.actualizar_rotacion(
+                        rotacion_id, var_periodo.get(), var_codigo.get(),
+                        var_inicio.get(), var_fin.get(), var_texto.get(),
+                        asignaciones,
+                    )
+                else:
+                    self.repo.crear_rotacion(
+                        carrera_id, var_periodo.get(), var_codigo.get(),
+                        var_inicio.get(), var_fin.get(), var_texto.get(),
+                        asignaciones,
+                    )
+            except Exception as e:
+                messagebox.showerror("No se pudo guardar", str(e), parent=ventana)
+                return
+            ventana.destroy()
+            self._despues_cambio_datos()
+
+        ttk.Button(
+            pie, text="Cancelar", style="Small.TButton",
+            command=ventana.destroy,
+        ).pack(side="right", padx=(0, 8))
+        ttk.Button(
+            pie, text="Guardar", style="Accent.TButton", command=guardar
+        ).pack(side="right")
+
+        render_asignaciones()
+        refrescar_selectores()
 
     def _abrir_diccionario(self):
         if self.ventana_dic is not None and self.ventana_dic.winfo_exists():
