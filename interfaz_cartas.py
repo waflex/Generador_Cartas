@@ -513,15 +513,36 @@ class Aplicacion:
         return {k:getattr(self,"var_"+k).get() for k in (
             "plantilla","correo_template","correo_recordatorio","salida","carrera","tipo","area",
             "hora_ingreso","pdf","modo_borrador","cco","cc_tutor","mostrar"
-        )} | {"rutas_comunes": list(self.rutas_comunes)}
+        )} | {"rutas_comunes": list(self.rutas_comunes), "modo_demo": self.es_demo}
 
     def _aplicar_preferencias(self):
-        for k,v in self.espacio.preferencias().items():
+        prefs=self.espacio.preferencias()
+        desde_demo=bool(prefs.get("modo_demo")) or "cartas-demo-" in str(prefs.get("plantilla",""))
+        for k,v in prefs.items():
+            if desde_demo and not self.es_demo and k in ("plantilla","correo_template","correo_recordatorio","salida","carrera","rutas_comunes","pdf"):
+                continue
             if k == "rutas_comunes":
                 self.rutas_comunes=list(v)
                 self.var_comunes.set("; ".join(Path(r).name for r in v))
             elif hasattr(self,"var_"+k) and k in self._preferencias():
                 getattr(self,"var_"+k).set(v)
+        if desde_demo and not self.es_demo:
+            self._restaurar_plantillas(avisar=False)
+            self.var_salida.set(str(g.OUTPUT_DIR))
+            self.var_carrera.set(g.CARRERA)
+            self.var_pdf.set(True)
+            self.var_estado.set("Espacio recuperado. Verifica plantillas y carpeta de salida.")
+
+    def _restaurar_plantillas(self, avisar=True):
+        if self.es_demo:
+            if avisar:messagebox.showinfo("Modo demostración","Las plantillas ficticias se mantienen en modo demo.")
+            return
+        self.var_plantilla.set(str(g.TEMPLATE_DOCX))
+        self.var_correo_template.set(str(app_config.ruta_recurso("Correo_Template.docx")))
+        self.var_correo_recordatorio.set(str(app_config.ruta_recurso("Estimada Estudiante recordatorio.docx")))
+        if avisar:
+            self._guardar_espacio()
+            messagebox.showinfo("Plantillas restauradas","Se seleccionaron las plantillas Word originales.",parent=self.ventana_config)
 
     def _guardar_espacio(self):
         if self.espacio:
@@ -535,6 +556,9 @@ class Aplicacion:
 
     def _abrir_importacion(self):
         if self.ejecutando:return
+        if self.es_demo:
+            messagebox.showinfo("Modo demostración","Para importar Excel reales, cierra y abre la aplicación sin --demo.")
+            return
         ventana=tk.Toplevel(self.root)
         ventana.title("Importar archivos · nuevo espacio")
         ancho=min(860,max(620,self.root.winfo_screenwidth()-80))
@@ -603,6 +627,9 @@ class Aplicacion:
 
     def _abrir_espacio(self):
         if self.ejecutando:return
+        if self.es_demo:
+            messagebox.showinfo("Modo demostración","Para abrir un espacio real, inicia la aplicación sin --demo.")
+            return
         ruta=filedialog.askopenfilename(title="Abrir espacio de trabajo",filetypes=[("SQLite","*.sqlite3 *.sqlite *.db")])
         if not ruta:return
         try:
@@ -709,9 +736,11 @@ class Aplicacion:
         ):
             return
         ventana = tk.Toplevel(self.root)
-        ventana.title("Configuracion general")
-        ventana.geometry("1020x640")
-        ventana.minsize(900, 560)
+        ventana.title("Configuración de documentos")
+        ancho=min(1020,max(680,self.root.winfo_screenwidth()-80))
+        alto=min(600,max(320,self.root.winfo_screenheight()-130))
+        ventana.geometry(f"{ancho}x{alto}")
+        ventana.minsize(min(720,ancho),min(300,alto))
         ventana.configure(bg=COLOR_FONDO)
         ventana.transient(self.root)
         ventana.protocol("WM_DELETE_WINDOW", self._cerrar_config)
@@ -721,17 +750,16 @@ class Aplicacion:
         cabecera = tk.Frame(ventana, bg=COLOR_FONDO)
         cabecera.pack(fill="x", padx=20, pady=(18, 10))
         tk.Label(
-            cabecera, text="Importación y configuración", bg=COLOR_FONDO,
+            cabecera, text="Configuración de documentos", bg=COLOR_FONDO,
             fg=COLOR_TEXTO, font=(FUENTE, 16, "bold"),
         ).pack(side="left")
         ttk.Button(
             cabecera, text="Cerrar", style="Small.TButton",
             command=self._cerrar_config,
         ).pack(side="right")
-        ttk.Button(cabecera,text="Importar a SQLite",style="Accent.TButton",command=self._importar_espacio).pack(side="right",padx=8)
 
-        contenedor = tk.Frame(ventana, bg=COLOR_FONDO)
-        contenedor.pack(fill="both", expand=True, padx=20, pady=(0, 16))
+        scroll,contenedor=marco_desplazable(ventana,padding=12)
+        scroll.pack(fill="both",expand=True,padx=20,pady=(0,16))
         contenedor.columnconfigure(0, weight=3)
         contenedor.columnconfigure(1, weight=2)
         contenedor.rowconfigure(0, weight=1)
@@ -1100,67 +1128,38 @@ class Aplicacion:
     def _construir_archivos(self, padre):
         marco = self._card(
             padre,
-            "Archivos de entrada",
-            "Selecciona el listado, la planilla y las plantillas.",
+            "Plantillas y salida",
+            "Ajustes de documentos y correspondencia; los datos se editan desde el espacio.",
             fila=0, columna=0, padx=(0, 7),
         )
         marco.columnconfigure(1, weight=1)
 
-        self._fila_archivo(
-            marco, 0, "Listado de alumnos",
-            self.var_lista, self.var_hoja_lista,
-            lambda: self._elegir_excel(
-                self.var_lista, self.combo_hoja_lista, g.HOJA_MAESTRO, True
-            ),
-        )
-        self.combo_hoja_lista = self._combo_hoja
-        self._fila_archivo(
-            marco, 1, "Planilla de rotaciones",
-            self.var_grilla, self.var_hoja_grilla,
-            lambda: self._elegir_excel(
-                self.var_grilla, self.combo_hoja_grilla, None, True
-            ),
-        )
-        self.combo_hoja_grilla = self._combo_hoja
-        self.combo_hoja_grilla.bind(
-            "<<ComboboxSelected>>", lambda _e: self._recargar_rotaciones()
-        )
-
-        self._fila_archivo(
-            marco, 2, "Catalogo de tutores",
-            self.var_catalogo, self.var_hoja_catalogo,
-            lambda: self._elegir_excel(
-                self.var_catalogo, self.combo_hoja_catalogo, None, False
-            ),
-        )
-        self.combo_hoja_catalogo = self._combo_hoja
-
         self._fila_simple(
-            marco, 3, "Plantilla de carta", self.var_plantilla,
+            marco, 0, "Plantilla de carta", self.var_plantilla,
             self._elegir_template,
         )
         self._fila_simple(
-            marco, 4, "Carpeta de salida", self.var_salida,
+            marco, 1, "Carpeta de salida", self.var_salida,
             self._elegir_salida, "Elegir",
         )
         self._fila_simple(
-            marco, 5, "Plantilla de correo",
+            marco, 2, "Plantilla de correo",
             self.var_correo_template, self._elegir_correo_template,
         )
         self._fila_simple(
-            marco, 6, "Plantilla de recordatorio",
+            marco, 3, "Plantilla de recordatorio",
             self.var_correo_recordatorio, self._elegir_correo_recordatorio,
         )
 
         ttk.Label(
             marco, text="Adjuntos comunes", style="Card.TLabel"
-        ).grid(row=7, column=0, sticky="w", pady=5)
+        ).grid(row=4, column=0, sticky="w", pady=5)
         ttk.Entry(
             marco, textvariable=self.var_comunes, state="readonly",
             width=26, style="Path.TEntry",
-        ).grid(row=7, column=1, sticky="ew", padx=(0, 8), pady=5)
+        ).grid(row=4, column=1, sticky="ew", padx=(0, 8), pady=5)
         acciones = tk.Frame(marco, bg=COLOR_TARJETA)
-        acciones.grid(row=7, column=2, columnspan=2, sticky="w", pady=5)
+        acciones.grid(row=4, column=2, columnspan=2, sticky="w", pady=5)
         ttk.Button(
             acciones, text="Elegir archivos", style="Small.TButton",
             command=self._elegir_comunes,
@@ -1172,10 +1171,11 @@ class Aplicacion:
 
         self._tip(
             marco,
-            "El catalogo de tutores es opcional. Los nombres cortos se "
-            "configuran en config.json.",
+            "Para importar alumnos, rotaciones o tutores, vuelve a Importar Excel. "
+            "Para corregir los datos guardados, usa Calendario y registros.",
             wraplength=500,
-        ).grid(row=8, column=0, columnspan=4, sticky="ew", pady=(16, 0))
+        ).grid(row=5, column=0, columnspan=4, sticky="ew", pady=(16, 0))
+        ttk.Button(marco,text="Restaurar plantillas originales",style="Secondary.TButton",command=self._restaurar_plantillas).grid(row=6,column=0,columnspan=4,sticky="w",pady=(12,0))
 
     def _fila_archivo(self, marco, fila, etiqueta, var_ruta, var_hoja, comando):
         ttk.Label(
@@ -1652,26 +1652,19 @@ class Aplicacion:
         ).pack(anchor="e", padx=16, pady=(0, 14))
 
     def _cargar_hojas_iniciales(self):
-        for var_ruta, combo, preferencia in (
-            (self.var_lista, self.combo_hoja_lista, g.HOJA_MAESTRO),
-            (self.var_grilla, self.combo_hoja_grilla, None),
-            (self.var_catalogo, self.combo_hoja_catalogo, None),
+        for ruta, variable, preferencia in (
+            (self.var_lista,self.var_hoja_lista,g.HOJA_MAESTRO),
+            (self.var_grilla,self.var_hoja_grilla,None),
+            (self.var_catalogo,self.var_hoja_catalogo,None),
         ):
-            ruta = var_ruta.get().strip()
-            if not ruta or not Path(ruta).exists():
+            if not ruta.get() or not Path(ruta.get()).is_file():
                 continue
             try:
-                hojas = g.listar_hojas(Path(ruta))
+                hojas=g.listar_hojas(Path(ruta.get()))
             except Exception:
                 continue
-            combo["values"] = hojas
-            elegida = hojas[0] if hojas else ""
-            if preferencia:
-                for hoja in hojas:
-                    if g.normalizar(preferencia) in g.normalizar(hoja):
-                        elegida = hoja
-                        break
-            combo.set(elegida)
+            elegida=next((h for h in hojas if preferencia and g.normalizar(preferencia) in g.normalizar(h)),hojas[0] if hojas else "")
+            variable.set(elegida)
         self._recargar_rotaciones()
 
     # ------------------------------------------------------------------

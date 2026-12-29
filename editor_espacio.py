@@ -86,19 +86,33 @@ class EditorEspacio:
         ttk.Label(panel,text="Fin (opcional)").grid(row=3,column=0,sticky="w")
         ttk.Entry(panel,textvariable=self.fin).grid(row=3,column=1,sticky="ew",pady=4)
         ttk.Button(panel,text="Guardar fechas",style="Accent.TButton",command=self._guardar_fecha).grid(row=4,column=0,columnspan=2,sticky="ew",pady=(4,8))
-        ttk.Label(panel,text="Grupos asignados (campo · alumno)").grid(row=5,column=0,columnspan=2,sticky="w")
-        self.grupos=ttk.Treeview(panel,columns=("campo","alumno"),show="headings",height=7)
-        self.grupos.heading("campo",text="Campo clínico");self.grupos.heading("alumno",text="Alumno")
-        self.grupos.column("campo",width=120);self.grupos.column("alumno",width=150)
-        self.grupos.grid(row=6,column=0,columnspan=2,sticky="nsew",pady=(4,6))
-        ttk.Button(panel,text="Quitar asignación",command=self._quitar).grid(row=7,column=0,columnspan=2,sticky="ew",pady=3)
-        ttk.Label(panel,text="Campo").grid(row=8,column=0,sticky="w")
+        ttk.Label(panel,text="Campos clínicos",font=("Segoe UI",11,"bold")).grid(row=5,column=0,columnspan=2,sticky="w")
+        grupos_marco=ttk.Frame(panel)
+        grupos_marco.grid(row=6,column=0,columnspan=2,sticky="ew",pady=(4,6))
+        self.grupos=ttk.Treeview(grupos_marco,columns=("campo","cantidad"),show="headings",height=4,selectmode="browse")
+        self.grupos.heading("campo",text="Campo clínico");self.grupos.heading("cantidad",text="Alumnos")
+        self.grupos.column("campo",width=175,anchor="w");self.grupos.column("cantidad",width=64,stretch=False,anchor="center")
+        self.grupos.pack(side="left",fill="both",expand=True)
+        barra_grupos=ttk.Scrollbar(grupos_marco,orient="vertical",command=self.grupos.yview)
+        barra_grupos.pack(side="right",fill="y");self.grupos.configure(yscrollcommand=barra_grupos.set)
+        self.grupos.bind("<<TreeviewSelect>>",self._seleccionar_grupo)
+        self.lbl_grupo=ttk.Label(panel,text="Selecciona un campo para ver sus alumnos.",wraplength=260)
+        self.lbl_grupo.grid(row=7,column=0,columnspan=2,sticky="w",pady=(4,0))
+        lista_marco=ttk.Frame(panel)
+        lista_marco.grid(row=8,column=0,columnspan=2,sticky="ew",pady=4)
+        self.nombres=tk.Listbox(lista_marco,height=4,exportselection=False)
+        self.nombres.pack(side="left",fill="both",expand=True)
+        sb=ttk.Scrollbar(lista_marco,orient="vertical",command=self.nombres.yview)
+        sb.pack(side="right",fill="y");self.nombres.configure(yscrollcommand=sb.set)
+        ttk.Button(panel,text="Quitar alumno seleccionado",command=self._quitar).grid(row=9,column=0,columnspan=2,sticky="ew",pady=3)
+        ttk.Label(panel,text="Añadir alumno a un campo",font=("Segoe UI",11,"bold")).grid(row=10,column=0,columnspan=2,sticky="w",pady=(10,4))
+        ttk.Label(panel,text="Campo").grid(row=11,column=0,sticky="w")
         self.combo_campos=ttk.Combobox(panel,textvariable=self.campo)
-        self.combo_campos.grid(row=8,column=1,sticky="ew",pady=3)
-        ttk.Label(panel,text="Alumno").grid(row=9,column=0,sticky="w")
-        ttk.Combobox(panel,textvariable=self.alumno,state="readonly",values=[a["nombre_original"] for a in self.espacio.maestro().values()]).grid(row=9,column=1,sticky="ew",pady=3)
-        ttk.Button(panel,text="Añadir a rotación",style="Secondary.TButton",command=self._asignar).grid(row=10,column=0,columnspan=2,sticky="ew",pady=4)
-        ttk.Label(panel,text="Haz clic en un día para cambiar el inicio; confirma con Guardar fechas.",wraplength=280).grid(row=11,column=0,columnspan=2,sticky="w",pady=6)
+        self.combo_campos.grid(row=11,column=1,sticky="ew",pady=3)
+        ttk.Label(panel,text="Alumno").grid(row=12,column=0,sticky="w")
+        ttk.Combobox(panel,textvariable=self.alumno,state="readonly",values=[a["nombre_original"] for a in self.espacio.maestro().values()]).grid(row=12,column=1,sticky="ew",pady=3)
+        ttk.Button(panel,text="Añadir a rotación",style="Secondary.TButton",command=self._asignar).grid(row=13,column=0,columnspan=2,sticky="ew",pady=4)
+        ttk.Label(panel,text="Haz clic en un día para cambiar el inicio; confirma con Guardar fechas.",wraplength=280).grid(row=14,column=0,columnspan=2,sticky="w",pady=6)
         self.alerta=ttk.Label(self.cal,wraplength=600)
         self.alerta.grid(row=2,column=0,sticky="w",pady=6)
 
@@ -140,12 +154,32 @@ class EditorEspacio:
         fs=fechas_rotacion(info.get("fecha_str",""))
         self.inicio.set(fs[0].strftime("%d-%m-%Y") if fs else "")
         self.fin.set(fs[-1].strftime("%d-%m-%Y") if len(fs)>1 else "")
+        anterior=getattr(self,"grupo_activo",None)
+        self.grupo_activo=None
+        self._campos_por_fila={}
         for item in self.grupos.get_children():self.grupos.delete(item)
+        self.nombres.delete(0,tk.END)
+        self.lbl_grupo.configure(text="Selecciona un campo para ver sus alumnos.")
         for campo,nombres in info.get("campos",{}).items():
-            for nombre in nombres:self.grupos.insert("", "end",values=(campo,nombre))
+            fila=self.grupos.insert("", "end",values=(g.resumir_campo(campo),len(nombres)))
+            self._campos_por_fila[fila]=campo
+            if campo==anterior:self.grupos.selection_set(fila)
         campos=sorted(set(info.get("campos",{}))|{t["campo"] for t in self.espacio.tutores()})
         self.combo_campos["values"]=campos
         if campos and self.campo.get() not in campos:self.campo.set(campos[0])
+        if self.grupos.selection():self._seleccionar_grupo()
+
+    def _seleccionar_grupo(self,event=None):
+        seleccion=self.grupos.selection()
+        if not seleccion:return
+        campo=self._campos_por_fila.get(seleccion[0])
+        if not campo:return
+        self.grupo_activo=campo
+        self.campo.set(campo)
+        nombres=self.espacio.grilla().get(self.rot.get(),{}).get("campos",{}).get(campo,[])
+        self.lbl_grupo.configure(text=f"{campo} · {len(nombres)} alumnos")
+        self.nombres.delete(0,tk.END)
+        for nombre in nombres:self.nombres.insert(tk.END,nombre)
 
     def _guardar_fecha(self):
         try:self.espacio.actualizar_rotacion(self.rot.get(),self.inicio.get(),self.fin.get())
@@ -155,12 +189,13 @@ class EditorEspacio:
     def _asignar(self):
         try:self.espacio.asignar(self.rot.get(),self.campo.get(),self.alumno.get())
         except Exception as e:messagebox.showerror("No se pudo asignar",str(e),parent=self.ventana);return
+        self.grupo_activo=self.campo.get()
         self.al_guardar();self._seleccionar_rotacion();self._dibujar()
 
     def _quitar(self):
-        seleccion=self.grupos.selection()
-        if not seleccion:return
-        campo,nombre=self.grupos.item(seleccion[0],"values")
+        seleccion=self.nombres.curselection()
+        if not seleccion or not self.grupo_activo:return
+        campo,nombre=self.grupo_activo,self.nombres.get(seleccion[0])
         if messagebox.askyesno("Quitar asignación",f"¿Quitar {nombre} de {self.rot.get()}?",parent=self.ventana):
             self.espacio.quitar(self.rot.get(),campo,nombre);self.al_guardar();self._seleccionar_rotacion()
 
@@ -171,10 +206,10 @@ class EditorEspacio:
         valores={k:tk.StringVar() for k in ("correo","area","tipo")}
         for i,(k,variable) in enumerate(valores.items()):
             ttk.Label(formulario,text=k.title()).grid(row=0,column=i,sticky="w")
-            ttk.Entry(formulario,textvariable=variable).grid(row=1,column=i,sticky="ew",padx=(0,8));formulario.columnconfigure(i,weight=1)
+            (ttk.Combobox(formulario,textvariable=variable,values=("Preclínica","Internado","Práctica clínica","Otra"),state="normal") if k=="tipo" else ttk.Entry(formulario,textvariable=variable)).grid(row=1,column=i,sticky="ew",padx=(0,8));formulario.columnconfigure(i,weight=1)
         def cargar():
             for i in lista.get_children():lista.delete(i)
-            for k,a in self.espacio.maestro().items():lista.insert("", "end",iid=k,values=(a["nombre_original"],a["correo"],a["area"],a["tipo"]))
+            for k,a in self.espacio.maestro().items():lista.insert("", "end",iid=k,values=(a["nombre_original"],a["correo"],a["area"],a["tipo"] or "Sin definir"))
         def seleccionar(e):
             if lista.selection():
                 a=self.espacio.maestro()[lista.selection()[0]]
