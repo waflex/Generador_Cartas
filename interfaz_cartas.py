@@ -25,7 +25,7 @@ import catalogo_tutores as ct
 import generar_cartas as g
 import planilla_correos as pc
 from espacio_trabajo import EspacioTrabajo
-from editor_espacio import EditorEspacio
+from editor_espacio import EditorEspacio, marco_desplazable
 
 COLOR_FONDO = "#F2F5F4"
 COLOR_TARJETA = "#FFFFFF"
@@ -537,12 +537,20 @@ class Aplicacion:
         if self.ejecutando:return
         ventana=tk.Toplevel(self.root)
         ventana.title("Importar archivos · nuevo espacio")
-        ventana.geometry("830x420")
-        ventana.minsize(700,360)
+        ancho=min(860,max(620,self.root.winfo_screenwidth()-80))
+        alto=min(520,max(300,self.root.winfo_screenheight()-130))
+        ventana.geometry(f"{ancho}x{alto}")
+        ventana.minsize(min(620,ancho),min(280,alto))
         ventana.transient(self.root)
         ttk.Label(ventana,text="Importa una vez, trabaja desde aquí",style="Title.TLabel").pack(anchor="w",padx=24,pady=(20,4))
         ttk.Label(ventana,text="Selecciona los archivos de origen. No se modificarán los Excel.",style="Subtitle.TLabel").pack(anchor="w",padx=24,pady=(0,16))
-        marco=ttk.Frame(ventana,padding=16);marco.pack(fill="both",expand=True,padx=12)
+        pie=ttk.Frame(ventana)
+        pie.pack(side="bottom",fill="x",padx=24,pady=(4,12))
+        ttk.Button(pie,text="Cancelar",command=ventana.destroy).pack(side="left")
+        ttk.Button(pie,text="Crear espacio de trabajo",style="Accent.TButton",
+                   command=lambda:self._importar_espacio(ventana)).pack(side="right")
+        contenedor,marco=marco_desplazable(ventana,padding=16)
+        contenedor.pack(fill="both",expand=True,padx=12)
         marco.columnconfigure(1,weight=1)
         for fila,(titulo,detalle,ruta,hoja,pref) in enumerate((
             ("01 · Listado maestro","RUT, nombre, correo, área y tipo",self.var_lista,self.var_hoja_lista,g.HOJA_MAESTRO),
@@ -558,10 +566,6 @@ class Aplicacion:
                 try:combo["values"]=g.listar_hojas(Path(ruta.get()))
                 except Exception:pass
             ttk.Button(marco,text="Examinar",command=lambda vr=ruta,cb=combo,pf=pref:self._elegir_excel(vr,cb,pf,False)).grid(row=fila*3+2,column=2,pady=(4,12))
-        pie=ttk.Frame(ventana);pie.pack(fill="x",padx=24,pady=(4,20))
-        ttk.Button(pie,text="Cancelar",command=ventana.destroy).pack(side="left")
-        ttk.Button(pie,text="Crear espacio de trabajo",style="Accent.TButton",
-                   command=lambda:self._importar_espacio(ventana)).pack(side="right")
 
     def _importar_espacio(self, padre=None):
         padre=padre or self.ventana_config

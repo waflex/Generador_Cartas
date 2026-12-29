@@ -10,13 +10,39 @@ import generar_cartas as g
 MESES = ("Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre")
 
 
+def marco_desplazable(padre, padding=8):
+    """Contenedor adaptable con barra vertical visible aun con pantallas pequeñas."""
+    exterior=ttk.Frame(padre)
+    exterior.columnconfigure(0,weight=1);exterior.rowconfigure(0,weight=1)
+    color=ttk.Style(padre).lookup("TFrame","background") or "#F2F5F4"
+    lienzo=tk.Canvas(exterior,highlightthickness=0,bd=0,background=color)
+    barra=ttk.Scrollbar(exterior,orient="vertical",command=lienzo.yview)
+    lienzo.configure(yscrollcommand=barra.set)
+    lienzo.grid(row=0,column=0,sticky="nsew")
+    barra.grid(row=0,column=1,sticky="ns")
+    interior=ttk.Frame(lienzo,padding=padding)
+    ventana=lienzo.create_window((0,0),window=interior,anchor="nw")
+    interior.bind("<Configure>",lambda e:lienzo.configure(scrollregion=lienzo.bbox("all")))
+    lienzo.bind("<Configure>",lambda e:lienzo.itemconfigure(ventana,width=e.width))
+    def rueda(e):
+        pasos = -1 if getattr(e,"num",0)==4 else 1 if getattr(e,"num",0)==5 else (-1 if e.delta>0 else 1)
+        lienzo.yview_scroll(pasos,"units")
+    for w in (lienzo,interior):
+        w.bind("<MouseWheel>",rueda)
+        w.bind("<Button-4>",rueda)
+        w.bind("<Button-5>",rueda)
+    return exterior,interior
+
+
 class EditorEspacio:
     def __init__(self, root, espacio, al_guardar):
         self.espacio, self.al_guardar = espacio, al_guardar
         self.ventana = tk.Toplevel(root)
         self.ventana.title("Espacio de trabajo · Calendario y registros")
-        self.ventana.geometry("1040x700")
-        self.ventana.minsize(900,580)
+        ancho=min(1040, max(680, root.winfo_screenwidth()-80))
+        alto=min(700, max(320, root.winfo_screenheight()-130))
+        self.ventana.geometry(f"{ancho}x{alto}")
+        self.ventana.minsize(min(860,ancho),min(320,alto))
         self.ventana.transient(root)
         self.ventana.grab_set()
         ttk.Label(self.ventana,text="Planificación de prácticas",style="Title.TLabel").pack(anchor="w",padx=20,pady=(16,0))
@@ -48,8 +74,9 @@ class EditorEspacio:
         self.grid=ttk.Frame(self.cal);self.grid.grid(row=1,column=0,sticky="nsew",padx=(0,12))
         for col in range(7):self.grid.columnconfigure(col,weight=1,uniform="dias")
         for row in range(1,7):self.grid.rowconfigure(row,weight=1)
-        panel=ttk.Frame(self.cal,padding=8);panel.grid(row=0,column=1,rowspan=2,sticky="nsew")
-        panel.columnconfigure(1,weight=1);panel.rowconfigure(6,weight=1)
+        contenedor,panel=marco_desplazable(self.cal,padding=8)
+        contenedor.grid(row=0,column=1,rowspan=2,sticky="nsew")
+        panel.columnconfigure(1,weight=1)
         ttk.Label(panel,text="Editar rotación",font=("Segoe UI",13,"bold")).grid(row=0,column=0,columnspan=2,sticky="w")
         ttk.Label(panel,text="Rotación").grid(row=1,column=0,sticky="w")
         self.combo_rot=ttk.Combobox(panel,textvariable=self.rot,values=g.ordenar_rotaciones(self.espacio.grilla()),state="readonly")
