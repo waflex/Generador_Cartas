@@ -67,7 +67,7 @@ automaticamente.
 - Catalogo de tutores: Excel con columnas como `Campo Clinico`, `Direccion`,
   `Contacto` y `Tutor(a)`.
 - `Correo_Tutor` es opcional. Si no existe o esta vacia, el correo se busca
-  dentro de `Tutor(a)` y `Contacto` usando una expresion regular.
+  primero dentro de `Tutor(a)`; solo si no hay un correo valido se busca en `Contacto`. No se combinan automaticamente los destinatarios.
 - Plantillas Word: carta de presentacion, correo de presentacion y correo de
   recordatorio.
 
@@ -145,3 +145,53 @@ El ejecutable queda en `dist/GeneradorCartas/`. Las carpetas `build/`,
 - Si no aparece ningun correo de tutor, confirmar que el catalogo tenga las
   columnas `Tutor(a)` y `Contacto`, o agregar la columna opcional
   `Correo_Tutor`.
+
+## Demostración sin datos reales
+
+```bat
+python interfaz_cartas.py --demo
+```
+
+Crea tres Excel y plantillas Word ficticias en una carpeta temporal independiente.
+Permite revisar seis grupos de tres rotaciones, generar cartas y la planilla de
+correspondencia. El modo demo no abre Outlook, no envía correo y comienza con
+la conversión a PDF desactivada; todos los correos usan `example.invalid`.
+Los Excel reales, cartas generadas y datos personales nunca deben subirse al repositorio.
+
+## Revisión antes de crear borradores
+
+- Primero se utiliza el correo explícito del alumno. Si falta, el correo calculado se
+  muestra como sugerencia y requiere confirmar/corregir el listado.
+- El correo del tutor se elige por prioridad: columna explícita, texto del tutor,
+  y en último lugar contacto del campo. Se marca una coincidencia ambigua o débil.
+- Los grupos con alumnos sin coincidencia no generan cartas incompletas.
+  Los borradores de presentación requieren su carta del campo y fecha correctos.
+- Si un grupo necesita revisión de alumnos o de su destinatario en CC, el borrador
+  no se crea hasta corregir los Excel (o desactivar CC deliberadamente).
+- Confirma los documentos y destinatarios en Outlook antes de enviar.
+
+Pruebas automatizadas (Outlook simulado; no necesitan Word ni Windows):
+
+```bat
+python -m unittest discover -s tests -v
+```
+
+## Espacio de trabajo SQLite (recomendado)
+
+1. Pulsa **Importar Excel** y selecciona el listado maestro, las rotaciones y,
+   si existe, el catálogo de tutores. Elige las hojas correctas.
+2. Pulsa **Crear espacio de trabajo** y guarda un archivo `.sqlite3` nuevo.
+   Los archivos Excel originales solo se leen.
+3. **Calendario y registros** permite recorrer meses, modificar las fechas
+   de cada rotación, agregar/quitar asignaciones, corregir correo/área/tipo de
+   práctica de los alumnos (por ejemplo, preclínica o internado) y actualizar
+   los tutores. Las fechas anómalas importadas se advierten sin corregirlas
+   automáticamente.
+4. Genera cartas y correspondencia desde el espacio activo. La aplicación
+   recuerda el último espacio y sus preferencias; se puede abrir otro para
+   otra carrera o periodo. Las modificaciones crean una revisión de salida
+   independiente para no adjuntar por error cartas antiguas.
+
+La base SQLite contiene datos personales. Se guarda localmente, está excluida
+de Git y debe respaldarse y protegerse como los archivos originales. No es
+una base de datos multiusuario ni cifra los datos por sí misma.

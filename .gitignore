@@ -40,3 +40,10 @@ Thumbs.db
 desktop.ini
 .vscode/
 .idea/
+
+# Espacios de trabajo locales: contienen datos personales importados
+*.sqlite
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*

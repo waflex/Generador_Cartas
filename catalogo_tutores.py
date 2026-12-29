@@ -143,18 +143,12 @@ def leer_catalogo(path: Path, hoja=None) -> list:
             correos = extraer_correos(correo_columna)
             origen = "columna" if correos else ""
             if not correos:
-                correos_tutor = extraer_correos(tutor_texto)
-                correos_contacto = extraer_correos(contacto)
-                correos = []
-                for correo in correos_tutor + correos_contacto:
-                    if correo.lower() not in [c.lower() for c in correos]:
-                        correos.append(correo)
-                if correos_tutor and correos_contacto:
-                    origen = "tutor+contacto"
-                elif correos_tutor:
+                correos = extraer_correos(tutor_texto)
+                if correos:
                     origen = "tutor"
-                elif correos_contacto:
-                    origen = "contacto"
+                else:
+                    correos = extraer_correos(contacto)
+                    origen = "contacto" if correos else ""
 
             if not tutor:
                 tutor = contacto_nombre
@@ -272,7 +266,7 @@ def buscar_tutor(registros, campo, carrera=None, tipo=None, nombre_tutor=None):
     resultado["coincidencia"] = motivo
     resultado["puntaje"] = mejor_puntaje
     resultado["ambiguo"] = len(empatados) > 1
-    resultado["revisar"] = "SI" if resultado["ambiguo"] or not resultado.get("correo_tutor") else ""
+    resultado["revisar"] = "SI" if resultado["ambiguo"] or mejor_puntaje < 90 or not resultado.get("correo_tutor") else ""
     return resultado
 
 

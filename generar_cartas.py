@@ -318,13 +318,17 @@ def cargar_maestro(path: Path, hoja=None) -> dict:
 
         if not nombre or str(nombre).strip() in ("", "NOMBRE"):
             continue
-        alumnos[normalizar(nombre)] = {
+        clave = normalizar(nombre)
+        if clave in alumnos:
+            raise ValueError("Hay nombres duplicados en el listado maestro. Revise las filas antes de generar cartas.")
+        alumnos[clave] = {
             "nombre_original": str(nombre).strip(),
             "rut_fmt": formatear_rut(rut) if rut is not None else "",
             "correo": str(correo).strip() if correo else "",
             "area": str(area).strip() if area else "",
             "tipo": str(tipo).strip() if tipo else "",
         }
+    wb.close()
     return alumnos
 
 
@@ -334,7 +338,9 @@ def buscar_alumno(nombre_grilla: str, maestro: dict):
         return maestro[clave], "exacto"
     partes = clave.split()
     if len(partes) >= 2:
-        candidatos = [k for k in maestro if partes[0] in k and partes[1] in k]
+        # Buscar palabras completas, nunca fragmentos de apellidos.
+        tokens = set(re.findall(r"\w+", clave))
+        candidatos = [k for k in maestro if tokens <= set(re.findall(r"\w+", k))]
         if len(candidatos) == 1:
             return maestro[candidatos[0]], "parcial"
     return None, None
@@ -392,6 +398,7 @@ def parsear_grilla(path: Path, hoja=None) -> dict:
     wb = openpyxl.load_workbook(path, data_only=True)
     ws = elegir_hoja(wb, hoja)
     rows = list(ws.iter_rows(values_only=True))
+    wb.close()
 
     seccion_rows = []
     for i, row in enumerate(rows):
@@ -636,7 +643,7 @@ def planificar(grilla: dict, maestro: dict, rotaciones: list):
             continue
         n = 0
         for nombres in info["campos"].values():
-            if any(buscar_alumno(nombre, maestro)[0] for nombre in nombres):
+            if nombres and all(buscar_alumno(nombre, maestro)[0] for nombre in nombres):
                 n += 1
         detalle[rot] = n
         total += n
@@ -683,8 +690,8 @@ def procesar_rotacion(rotacion: str, grilla: dict, maestro: dict,
             log(f"    Alumno: {alumno['nombre_original']} ({alumno['rut_fmt']})")
             alumnos_data.append(alumno)
 
-        if not alumnos_data:
-            log("    Sin alumnos validos para este campo. Se omite la carta.")
+        if not alumnos_data or len(alumnos_data) != len(nombres):
+            log("    Grupo incompleto o sin coincidencia. Corrija el listado antes de generar esta carta.")
             continue
 
         ruta_docx = generar_carta(

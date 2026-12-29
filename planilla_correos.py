@@ -107,12 +107,12 @@ def resolver_correo(alumno: dict) -> dict:
         alumno.get("nombre_original", ""), alumno.get("rut_fmt", "")
     )
 
-    if _correo_valido(listado) and listado.lower().endswith("@edu.ipchile.cl"):
+    if _correo_valido(listado):
         final = listado
         revisar = "SI" if calculado and calculado.lower() != listado.lower() else ""
     elif calculado:
         final = calculado
-        revisar = "SI" if _correo_valido(listado) else ""
+        revisar = "SI"
     else:
         final = listado if _correo_valido(listado) else ""
         revisar = "SI"
@@ -175,12 +175,8 @@ def leer_campos_template(path: Path) -> list:
 def _carpeta_rotacion(rotacion: str, fecha_str: str, output_base: Path):
     fecha_safe = re.sub(r"[^\w\-]", "_", fecha_str.split(" ")[0]) if fecha_str else rotacion
     carpeta = output_base / f"{rotacion}_{fecha_safe}"
-    if carpeta.exists():
+    if carpeta.is_dir():
         return carpeta
-    if output_base.exists():
-        candidatas = sorted(p for p in output_base.glob(f"{rotacion}_*") if p.is_dir())
-        if candidatas:
-            return candidatas[0]
     return None
 
 
@@ -190,16 +186,13 @@ def _cartas_campo(rotacion, campo, fecha_str, output_base, generados):
     if generados:
         rutas = []
         for item in generados:
-            if item.get("rotacion") != rotacion:
+            if item.get("rotacion") != rotacion or item.get("fecha") != fecha_str:
                 continue
             mismo_campo = (
-                item.get("campo") == campo_corto
-                or item.get("campo_original") == campo
-                or g.normalizar(item.get("campo", "")) == g.normalizar(campo_corto)
-                or g.normalizar(item.get("campo_original", "")) == g.normalizar(campo)
+                g.normalizar(item.get("campo_original", "")) == g.normalizar(campo)
             )
-            ruta = Path(item.get("archivo", ""))
-            if mismo_campo and ruta.exists() and ruta not in rutas:
+            ruta = Path(item["archivo"]) if item.get("archivo") else None
+            if mismo_campo and ruta and ruta.is_file() and ruta not in rutas:
                 rutas.append(ruta)
         if rutas:
             return rutas
@@ -216,7 +209,7 @@ def _cartas_campo(rotacion, campo, fecha_str, output_base, generados):
     for base in bases:
         for extension in (".pdf", ".docx"):
             ruta = carpeta / f"{base}{extension}"
-            if ruta.exists():
+            if ruta.is_file():
                 return [ruta]
     return []
 
@@ -401,6 +394,7 @@ def construir_datos(grilla, maestro, rotaciones, output_base, carrera,
                 "Area": area_campo,
                 "Coincidencia_Tutor": coincidencia,
                 "Revisar_Tutor": revisar_tutor,
+                "Revisar_Alumnos": "SI" if any(a.get("sin_match") or not _correo_valido(a.get("correo", "")) for a in alumnos) else "",
                 "Asunto_Presentacion": asunto_presentacion,
                 "Asunto_Recordatorio": "",
                 "Adjuntos_Cartas": _unir_rutas(cartas),
@@ -460,8 +454,7 @@ def construir_datos(grilla, maestro, rotaciones, output_base, carrera,
         cartas_rotacion = []
         for item in campos_info:
             cartas_rotacion.extend(item["cartas"])
-        if not cartas_rotacion:
-            cartas_rotacion = _todas_las_cartas(rotacion, fecha_str, output_base)
+        # No recuperar adjuntos de otros campos por aproximacion.
 
         correos_rotacion = []
         for item in campos_info:
@@ -525,6 +518,8 @@ def _escribir_hoja(ws, encabezados, filas, ajustar_ancho=True):
 
     for fila in ws.iter_rows(min_row=2, max_row=ws.max_row):
         for celda in fila:
+            if celda.data_type == "f":
+                celda.data_type = "s"  # los Excel de entrada son datos, no formulas ejecutables
             celda.alignment = ALINEACION
             celda.border = BORDE
 
@@ -604,7 +599,7 @@ def exportar_planilla(grilla, maestro, rotaciones, output_base: Path,
         "Nombre_Residencia", "Hora_Ingreso", "Contacto",
         "Asunto_Presentacion", "Asunto_Recordatorio",
         "Adjuntos_Cartas", "Adjuntos_Comunes", "Total_Alumnos",
-        "Total_Cartas", "Revisar_Tutor", "Coincidencia_Tutor",
+        "Total_Cartas", "Revisar_Tutor", "Coincidencia_Tutor", "Revisar_Alumnos",
     ]
     _escribir_hoja(ws_grupos, encabezados_grupos, filas_grupos)
     _agregar_hipervinculos(ws_grupos, encabezados_grupos, "Adjuntos_Cartas")
@@ -995,9 +990,8 @@ def crear_borradores_outlook(
         area=area, hora_ingreso=hora_ingreso,
         correo_recordatorio=correo_recordatorio,
     )
-    filas_por_rotacion = {fila["Rotacion"]: fila for fila in filas_rotacion}
     grupos_por_clave = {
-        (fila.get("Rotacion", ""), fila.get("Campo_clinico", "")): fila
+        (fila.get("Rotacion", ""), fila.get("Campo_clinico_Original", "")): fila
         for fila in filas_grupos
     }
 
@@ -1038,6 +1032,17 @@ def crear_borradores_outlook(
 
     def _crear_plantilla(fila, tipo_correo, destinatarios, etiqueta,
                          alumno=None):
+        if fila.get("Revisar_Alumnos") or any(
+            grupo.get("Revisar_Alumnos") for grupo in fila.get("_grupos", [])
+        ):
+            errores.append((etiqueta, "Alumnos o correos por revisar. Corrija el listado antes de crear el borrador."))
+            return
+        if cc_tutor and (fila.get("Revisar_Tutor") or any(
+            grupo.get("Revisar_Tutor") for grupo in fila.get("_grupos", [])
+        )):
+            sin_tutor.append(etiqueta)
+            errores.append((etiqueta, "Tutor por revisar. Corrija el catalogo o desactive CC expresamente."))
+            return
         if not destinatarios:
             if etiqueta not in sin_correo:
                 sin_correo.append(etiqueta)
@@ -1072,6 +1077,10 @@ def crear_borradores_outlook(
 
         rutas = _rutas_adjuntos(fila_correo.get("Adjuntos_Cartas"))
         rutas += _rutas_adjuntos(fila_correo.get("Adjuntos_Comunes"))
+        if tipo_correo == "presentacion" and not fila_correo.get("Adjuntos_Cartas"):
+            sin_adjuntos.append(etiqueta)
+            errores.append((etiqueta, "Falta la carta de esta rotacion y campo. Genere las cartas primero."))
+            return
         if not rutas:
             if etiqueta not in adjuntos_reportados:
                 adjuntos_reportados.add(etiqueta)
@@ -1139,11 +1148,9 @@ def crear_borradores_outlook(
             correo = (alumno.get("Correo_Final") or "").strip()
             clave = (
                 alumno.get("Rotacion", ""),
-                alumno.get("Campo_clinico", ""),
+                alumno.get("Campo_clinico_Original", ""),
             )
-            fila = grupos_por_clave.get(clave) or filas_por_rotacion.get(
-                alumno.get("Rotacion")
-            )
+            fila = grupos_por_clave.get(clave)
             if not fila:
                 continue
             etiqueta = (

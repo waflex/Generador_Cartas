@@ -12,6 +12,8 @@ Ejecutar:
 """
 
 import os
+import sys
+import tempfile
 import queue
 import threading
 from pathlib import Path
@@ -22,24 +24,28 @@ import config as app_config
 import catalogo_tutores as ct
 import generar_cartas as g
 import planilla_correos as pc
+from espacio_trabajo import EspacioTrabajo
+from editor_espacio import EditorEspacio
 
-COLOR_FONDO = "#F4F6FA"
+COLOR_FONDO = "#F2F5F4"
 COLOR_TARJETA = "#FFFFFF"
-COLOR_BORDE = "#E2E8F0"
-COLOR_TEXTO = "#0F172A"
-COLOR_TEXTO_SUAVE = "#64748B"
-COLOR_ACENTO = "#2563EB"
-COLOR_ACENTO_OSCURO = "#1D4ED8"
-COLOR_ACENTO_CLARO = "#DBEAFE"
-COLOR_SIDEBAR = "#0F172A"
-COLOR_SIDEBAR_TARJETA = "#1E293B"
+COLOR_BORDE = "#D8E2DF"
+COLOR_TEXTO = "#18312E"
+COLOR_TEXTO_SUAVE = "#536964"
+COLOR_ACENTO = "#176F63"
+COLOR_ACENTO_OSCURO = "#10584F"
+COLOR_ACENTO_CLARO = "#D6F0E9"
+COLOR_SIDEBAR = "#18312E"
+COLOR_SIDEBAR_TARJETA = "#24433E"
 FUENTE = "Segoe UI"
 
 
 class Aplicacion:
-    def __init__(self, root):
+    def __init__(self, root, demo=False):
+        self.es_demo = demo
+        self.espacio = None
         self.root = root
-        self.root.title("Cruce de Correos | Generador de Cartas")
+        self.root.title("Cruce de Correos · Generador de Cartas" + (" · DEMO" if demo else ""))
         ancho = min(1180, max(1100, self.root.winfo_screenwidth() - 80))
         alto = min(820, max(620, self.root.winfo_screenheight() - 100))
         self.root.geometry(f"{ancho}x{alto}")
@@ -123,6 +129,35 @@ class Aplicacion:
         ):
             var.trace_add("write", self._resumen_cambiado)
 
+        if self.es_demo:
+            from demo_datos import crear_ejemplo
+            ejemplo = crear_ejemplo(Path(tempfile.mkdtemp(prefix="cartas-demo-")))
+            self.var_lista.set(str(ejemplo["maestro"]))
+            self.var_grilla.set(str(ejemplo["grilla"]))
+            self.var_catalogo.set(str(ejemplo["tutores"]))
+            self.var_plantilla.set(str(ejemplo["carta"]))
+            self.var_correo_template.set(str(ejemplo["correo"]))
+            self.var_correo_recordatorio.set(str(ejemplo["recordatorio"]))
+            self.var_salida.set(str(ejemplo["salida"]))
+            self.var_pdf.set(False)
+            self.var_carrera.set("KINESIOLOGIA (DEMO)")
+            self.var_estado.set("Modo demo: datos ficticios, sin Outlook")
+        if self.es_demo:
+            self.espacio = EspacioTrabajo(ejemplo["salida"].parent / "demo.sqlite3")
+            self.espacio.importar(g.cargar_maestro(ejemplo["maestro"]),
+                g.parsear_grilla(ejemplo["grilla"]), ct.leer_catalogo(ejemplo["tutores"]),
+                self._preferencias())
+        else:
+            try:
+                ultima = app_config.appdata_dir() / "espacio_actual.txt"
+                ruta = Path(ultima.read_text(encoding="utf-8").strip()) if ultima.exists() else None
+                if ruta and ruta.is_file():
+                    espacio = EspacioTrabajo.abrir(ruta)
+                    if espacio.maestro():
+                        self.espacio = espacio
+                        self._aplicar_preferencias()
+            except Exception:
+                self.espacio = None
         self._configurar_estilo()
         self._construir()
         self._crear_ventana_config()
@@ -168,7 +203,7 @@ class Aplicacion:
 
         estilo.configure(
             "Accent.TButton", background=COLOR_ACENTO, foreground="#FFFFFF",
-            borderwidth=0, focusthickness=0, padding=(18, 10),
+            borderwidth=0, focusthickness=1, padding=(18, 10),
             font=(FUENTE, 10, "bold"),
         )
         estilo.map(
@@ -176,41 +211,41 @@ class Aplicacion:
             background=[
                 ("pressed", COLOR_ACENTO_OSCURO),
                 ("active", COLOR_ACENTO_OSCURO),
-                ("disabled", "#93C5FD"),
+                ("disabled", "#94D6C8"),
             ],
             foreground=[("disabled", "#F8FAFC")],
         )
         estilo.configure(
             "Secondary.TButton", background=COLOR_ACENTO_CLARO,
-            foreground=COLOR_ACENTO, borderwidth=0, focusthickness=0,
+            foreground=COLOR_ACENTO, borderwidth=0, focusthickness=1,
             padding=(14, 9), font=(FUENTE, 10, "bold"),
         )
         estilo.map(
             "Secondary.TButton",
             background=[
-                ("pressed", "#93C5FD"),
-                ("active", "#BFDBFE"),
-                ("disabled", "#EFF6FF"),
+                ("pressed", "#94D6C8"),
+                ("active", "#B6E1D6"),
+                ("disabled", "#E7F5F0"),
             ],
-            foreground=[("disabled", "#93C5FD")],
+            foreground=[("disabled", "#94D6C8")],
         )
         estilo.configure(
             "Ghost.TButton", background=COLOR_FONDO,
-            foreground=COLOR_TEXTO_SUAVE, borderwidth=0, focusthickness=0,
+            foreground=COLOR_TEXTO_SUAVE, borderwidth=0, focusthickness=1,
             padding=(10, 8), font=(FUENTE, 10),
         )
         estilo.map(
             "Ghost.TButton",
-            background=[("active", "#E2E8F0")],
+            background=[("active", "#D8E2DF")],
             foreground=[("active", COLOR_TEXTO)],
         )
         estilo.configure(
             "Small.TButton", background="#F1F5F9", foreground=COLOR_TEXTO,
-            borderwidth=0, focusthickness=0, padding=(10, 5),
+            borderwidth=0, focusthickness=1, padding=(10, 5),
             font=(FUENTE, 9, "bold"),
         )
         estilo.map(
-            "Small.TButton", background=[("active", "#E2E8F0")]
+            "Small.TButton", background=[("active", "#D8E2DF")]
         )
 
         estilo.configure(
@@ -253,8 +288,8 @@ class Aplicacion:
                          arrowcolor=COLOR_TEXTO_SUAVE)
         estilo.configure(
             "Log.Vertical.TScrollbar", background="#334155",
-            troughcolor="#0F172A", bordercolor="#0F172A",
-            arrowcolor="#94A3B8",
+            troughcolor="#18312E", bordercolor="#18312E",
+            arrowcolor="#A8C3BC",
         )
         estilo.configure(
             "TNotebook", background=COLOR_FONDO, borderwidth=0,
@@ -271,7 +306,7 @@ class Aplicacion:
             foreground=[("selected", COLOR_ACENTO)],
         )
         estilo.configure(
-            "Horizontal.TProgressbar", troughcolor="#E2E8F0",
+            "Horizontal.TProgressbar", troughcolor="#D8E2DF",
             background=COLOR_ACENTO, borderwidth=0, thickness=10,
         )
 
@@ -303,12 +338,12 @@ class Aplicacion:
 
     def _tip(self, padre, texto, wraplength=220):
         caja = tk.Frame(
-            padre, bg="#EFF6FF", highlightbackground="#BFDBFE",
+            padre, bg="#E7F5F0", highlightbackground="#B6E1D6",
             highlightthickness=1,
         )
         tk.Frame(caja, bg=COLOR_ACENTO, width=3).pack(side="left", fill="y")
         tk.Label(
-            caja, text=texto, bg="#EFF6FF", fg="#1E3A8A",
+            caja, text=texto, bg="#E7F5F0", fg="#17584E",
             font=(FUENTE, 9), wraplength=wraplength, justify="left",
             anchor="w", padx=10, pady=8,
         ).pack(side="left", fill="x", expand=True)
@@ -318,12 +353,12 @@ class Aplicacion:
         fila = tk.Frame(padre, bg=COLOR_SIDEBAR)
         fila.pack(fill="x", pady=4)
         etiqueta_numero = tk.Label(
-            fila, text=numero, bg=COLOR_SIDEBAR_TARJETA, fg="#93C5FD",
+            fila, text=numero, bg=COLOR_SIDEBAR_TARJETA, fg="#94D6C8",
             font=(FUENTE, 8, "bold"), width=3, pady=4,
         )
         etiqueta_numero.pack(side="left")
         etiqueta_texto = tk.Label(
-            fila, text=texto, bg=COLOR_SIDEBAR, fg="#94A3B8",
+            fila, text=texto, bg=COLOR_SIDEBAR, fg="#A8C3BC",
             font=(FUENTE, 10),
         )
         etiqueta_texto.pack(side="left", padx=10)
@@ -335,8 +370,8 @@ class Aplicacion:
                 numero.configure(bg=COLOR_ACENTO, fg="#FFFFFF")
                 texto.configure(fg="#FFFFFF")
             else:
-                numero.configure(bg=COLOR_SIDEBAR_TARJETA, fg="#93C5FD")
-                texto.configure(fg="#94A3B8")
+                numero.configure(bg=COLOR_SIDEBAR_TARJETA, fg="#94D6C8")
+                texto.configure(fg="#A8C3BC")
 
     def _cambiar_paso(self, _evento=None):
         if (
@@ -382,7 +417,7 @@ class Aplicacion:
         marca = tk.Frame(sidebar, bg=COLOR_SIDEBAR)
         marca.grid(row=0, column=0, sticky="ew", padx=24, pady=(28, 22))
         tk.Label(
-            marca, text="IPCHILE", bg=COLOR_SIDEBAR, fg="#60A5FA",
+            marca, text="PRÁCTICAS CLÍNICAS" if not self.es_demo else "MODO DEMOSTRACIÓN", bg=COLOR_SIDEBAR, fg="#7FDEC8",
             font=(FUENTE, 9, "bold"),
         ).pack(anchor="w")
         tk.Label(
@@ -391,15 +426,15 @@ class Aplicacion:
         ).pack(anchor="w", pady=(6, 0))
         tk.Label(
             marca, text="Generador de cartas", bg=COLOR_SIDEBAR,
-            fg="#94A3B8", font=(FUENTE, 9),
+            fg="#A8C3BC", font=(FUENTE, 9),
         ).pack(anchor="w", pady=(4, 0))
 
-        tk.Frame(sidebar, bg="#1E293B", height=1).grid(
+        tk.Frame(sidebar, bg="#24433E", height=1).grid(
             row=1, column=0, sticky="ew", padx=24
         )
         tk.Label(
             sidebar, text="FLUJO DE TRABAJO", bg=COLOR_SIDEBAR,
-            fg="#64748B", font=(FUENTE, 8, "bold"),
+            fg="#536964", font=(FUENTE, 8, "bold"),
         ).grid(row=2, column=0, sticky="w", padx=24, pady=(22, 10))
 
         pasos = tk.Frame(sidebar, bg=COLOR_SIDEBAR)
@@ -414,7 +449,7 @@ class Aplicacion:
         estado.grid(row=5, column=0, sticky="ew", padx=20, pady=(0, 16))
         tk.Label(
             estado, text="ESTADO", bg=COLOR_SIDEBAR_TARJETA,
-            fg="#94A3B8", font=(FUENTE, 8, "bold"),
+            fg="#A8C3BC", font=(FUENTE, 8, "bold"),
         ).pack(anchor="w", padx=14, pady=(12, 2))
         tk.Label(
             estado, textvariable=self.var_estado, bg=COLOR_SIDEBAR_TARJETA,
@@ -422,7 +457,7 @@ class Aplicacion:
         ).pack(anchor="w", padx=14, pady=(0, 12))
 
         tk.Label(
-            sidebar, text="Prototipo v1.0", bg=COLOR_SIDEBAR, fg="#475569",
+            sidebar, text="Generador de cartas · v1.1", bg=COLOR_SIDEBAR, fg="#92AEA8",
             font=(FUENTE, 8),
         ).grid(row=6, column=0, sticky="w", padx=24, pady=(0, 18))
 
@@ -431,12 +466,12 @@ class Aplicacion:
         cabecera.grid(row=0, column=0, sticky="ew", padx=28, pady=(22, 12))
         cabecera.columnconfigure(0, weight=1)
         tk.Label(
-            cabecera, text="Panel de generacion", bg=COLOR_FONDO,
+            cabecera, text="Preparar correspondencia", bg=COLOR_FONDO,
             fg=COLOR_TEXTO, font=(FUENTE, 20, "bold"),
         ).grid(row=0, column=0, sticky="w")
         tk.Label(
             cabecera,
-            text="Selecciona las rotaciones y genera las cartas.",
+            text="Selecciona las rotaciones, revisa los grupos y genera los documentos.",
             bg=COLOR_FONDO, fg=COLOR_TEXTO_SUAVE, font=(FUENTE, 10),
         ).grid(row=1, column=0, sticky="w", pady=(4, 0))
 
@@ -468,6 +503,140 @@ class Aplicacion:
             resumen, text="Editar", style="Small.TButton",
             command=self._abrir_configuracion,
         ).pack(side="right", padx=8, pady=6)
+        barra_datos = ttk.Frame(cabecera)
+        barra_datos.grid(row=3,column=0,columnspan=2,sticky="ew",pady=(8,0))
+        ttk.Button(barra_datos,text="Importar Excel",style="Accent.TButton",command=self._abrir_importacion).pack(side="left",padx=(0,8))
+        ttk.Button(barra_datos,text="Abrir espacio",style="Secondary.TButton",command=self._abrir_espacio).pack(side="left",padx=(0,8))
+        ttk.Button(barra_datos,text="Calendario y registros",style="Secondary.TButton",command=self._editar_espacio).pack(side="left")
+
+    def _preferencias(self):
+        return {k:getattr(self,"var_"+k).get() for k in (
+            "plantilla","correo_template","correo_recordatorio","salida","carrera","tipo","area",
+            "hora_ingreso","pdf","modo_borrador","cco","cc_tutor","mostrar"
+        )} | {"rutas_comunes": list(self.rutas_comunes)}
+
+    def _aplicar_preferencias(self):
+        for k,v in self.espacio.preferencias().items():
+            if k == "rutas_comunes":
+                self.rutas_comunes=list(v)
+                self.var_comunes.set("; ".join(Path(r).name for r in v))
+            elif hasattr(self,"var_"+k) and k in self._preferencias():
+                getattr(self,"var_"+k).set(v)
+
+    def _guardar_espacio(self):
+        if self.espacio:
+            self.espacio.guardar_preferencias(self._preferencias())
+
+    def _recordar_espacio(self):
+        if not self.es_demo:
+            carpeta=app_config.appdata_dir()
+            carpeta.mkdir(parents=True,exist_ok=True)
+            (carpeta/"espacio_actual.txt").write_text(str(self.espacio.ruta),encoding="utf-8")
+
+    def _abrir_importacion(self):
+        if self.ejecutando:return
+        ventana=tk.Toplevel(self.root)
+        ventana.title("Importar archivos · nuevo espacio")
+        ventana.geometry("830x420")
+        ventana.minsize(700,360)
+        ventana.transient(self.root)
+        ttk.Label(ventana,text="Importa una vez, trabaja desde aquí",style="Title.TLabel").pack(anchor="w",padx=24,pady=(20,4))
+        ttk.Label(ventana,text="Selecciona los archivos de origen. No se modificarán los Excel.",style="Subtitle.TLabel").pack(anchor="w",padx=24,pady=(0,16))
+        marco=ttk.Frame(ventana,padding=16);marco.pack(fill="both",expand=True,padx=12)
+        marco.columnconfigure(1,weight=1)
+        for fila,(titulo,detalle,ruta,hoja,pref) in enumerate((
+            ("01 · Listado maestro","RUT, nombre, correo, área y tipo",self.var_lista,self.var_hoja_lista,g.HOJA_MAESTRO),
+            ("02 · Rotaciones","Campos clínicos y alumnos por rotación",self.var_grilla,self.var_hoja_grilla,None),
+            ("03 · Tutores (opcional)","Contacto del campo y correo del tutor",self.var_catalogo,self.var_hoja_catalogo,None),
+        )):
+            ttk.Label(marco,text=titulo,font=(FUENTE,11,"bold")).grid(row=fila*3,column=0,columnspan=3,sticky="w")
+            ttk.Label(marco,text=detalle,style="Subtitle.TLabel").grid(row=fila*3+1,column=0,columnspan=3,sticky="w")
+            ttk.Entry(marco,textvariable=ruta).grid(row=fila*3+2,column=0,columnspan=2,sticky="ew",padx=(0,6),pady=(4,12))
+            combo=ttk.Combobox(marco,textvariable=hoja,state="readonly",width=18)
+            combo.grid(row=fila*3+2,column=3,sticky="ew",padx=(6,0),pady=(4,12))
+            if ruta.get() and Path(ruta.get()).is_file():
+                try:combo["values"]=g.listar_hojas(Path(ruta.get()))
+                except Exception:pass
+            ttk.Button(marco,text="Examinar",command=lambda vr=ruta,cb=combo,pf=pref:self._elegir_excel(vr,cb,pf,False)).grid(row=fila*3+2,column=2,pady=(4,12))
+        pie=ttk.Frame(ventana);pie.pack(fill="x",padx=24,pady=(4,20))
+        ttk.Button(pie,text="Cancelar",command=ventana.destroy).pack(side="left")
+        ttk.Button(pie,text="Crear espacio de trabajo",style="Accent.TButton",
+                   command=lambda:self._importar_espacio(ventana)).pack(side="right")
+
+    def _importar_espacio(self, padre=None):
+        padre=padre or self.ventana_config
+        if self.ejecutando:
+            return
+        try:
+            maestro=g.cargar_maestro(Path(self.var_lista.get()),self.var_hoja_lista.get() or None)
+            grilla=g.parsear_grilla(Path(self.var_grilla.get()),self.var_hoja_grilla.get() or None)
+            tutores=ct.leer_catalogo(Path(self.var_catalogo.get()),self.var_hoja_catalogo.get() or None) if self.var_catalogo.get().strip() else []
+        except Exception as e:
+            messagebox.showerror("No se pudo importar",f"Selecciona los Excel correctos. {e}",parent=padre)
+            return
+        if not maestro or not grilla:
+            messagebox.showwarning("Sin datos","Los archivos no contienen alumnos y rotaciones.",parent=padre);return
+        destino=filedialog.asksaveasfilename(title="Crear espacio de trabajo",defaultextension=".sqlite3",
+            filetypes=[("SQLite","*.sqlite3")],initialfile="Practicas.sqlite3",parent=padre)
+        if not destino:return
+        if Path(destino).exists():
+            messagebox.showwarning("El espacio ya existe","Elige un nombre nuevo para no reemplazar datos.",parent=padre);return
+        try:
+            self._guardar_espacio()
+            nuevo=EspacioTrabajo(destino)
+            nuevo.importar(maestro,grilla,tutores,self._preferencias())
+            self.espacio=nuevo
+            self._recordar_espacio()
+        except Exception as e:
+            messagebox.showerror("No se pudo guardar",str(e),parent=padre);return
+        self.ultimos_generados=[]
+        self._recargar_rotaciones()
+        self._actualizar_resumen()
+        if padre is not self.ventana_config:
+            padre.destroy()
+        self._cerrar_config()
+        self.var_estado.set("Importación lista. Revisa el calendario y los grupos.")
+
+    def _abrir_espacio(self):
+        if self.ejecutando:return
+        ruta=filedialog.askopenfilename(title="Abrir espacio de trabajo",filetypes=[("SQLite","*.sqlite3 *.sqlite *.db")])
+        if not ruta:return
+        try:
+            nuevo=EspacioTrabajo.abrir(ruta)
+            if not nuevo.maestro():raise ValueError("El espacio está vacío.")
+            self._guardar_espacio()
+            self.espacio=nuevo
+            self._aplicar_preferencias()
+            self._recordar_espacio()
+            self.ultimos_generados=[]
+            self._recargar_rotaciones(); self._actualizar_resumen()
+            self.var_estado.set("Espacio de trabajo abierto.")
+        except Exception as e:
+            messagebox.showerror("No se pudo abrir",str(e))
+
+    def _editar_espacio(self):
+        if self.ejecutando:return
+        if not self.espacio:
+            messagebox.showinfo("Importar primero","Selecciona los Excel e impórtalos a un espacio de trabajo.")
+            self._abrir_importacion()
+            return
+        EditorEspacio(self.root,self.espacio,self._espacio_editado)
+
+    def _espacio_editado(self):
+        self.ultimos_generados=[]
+        self._recargar_rotaciones();self._actualizar_resumen()
+        self.var_estado.set("Cambios guardados. Regenera las cartas si modificaste un grupo o fecha.")
+
+    def _salida_actual(self):
+        ruta = self.var_salida.get().strip()
+        if ruta and self.espacio:
+            return str(self.espacio.salida(ruta))
+        return ruta
+
+    def _maestro_actual(self):
+        if self.espacio:
+            return self.espacio.maestro()
+        return g.cargar_maestro(Path(self.var_lista.get()),self.var_hoja_lista.get() or None)
 
     def _construir_notebook(self, padre):
         self.notebook = ttk.Notebook(padre)
@@ -500,6 +669,9 @@ class Aplicacion:
     def _actualizar_resumen(self):
         if not hasattr(self, "lbl_resumen"):
             return
+        if self.espacio:
+            self.var_resumen.set(f"Espacio: {self.espacio.ruta.name}  |  {len(self.espacio.maestro())} alumnos  ·  {len(self.espacio.grilla())} rotaciones  ·  {len(self.espacio.tutores())} tutores")
+            return
         partes = []
         for etiqueta, var_ruta, var_hoja in (
             ("Listado", self.var_lista, self.var_hoja_lista),
@@ -520,7 +692,7 @@ class Aplicacion:
             "Cartas: "
             + (Path(plantilla).name if plantilla else "sin definir")
         )
-        salida = self.var_salida.get().strip()
+        salida = self._salida_actual()
         partes.append("Salida: " + (salida if salida else "sin definir"))
         if self.rutas_comunes:
             partes.append(f"Adjuntos: {len(self.rutas_comunes)}")
@@ -545,13 +717,14 @@ class Aplicacion:
         cabecera = tk.Frame(ventana, bg=COLOR_FONDO)
         cabecera.pack(fill="x", padx=20, pady=(18, 10))
         tk.Label(
-            cabecera, text="Configuracion general", bg=COLOR_FONDO,
+            cabecera, text="Importación y configuración", bg=COLOR_FONDO,
             fg=COLOR_TEXTO, font=(FUENTE, 16, "bold"),
         ).pack(side="left")
         ttk.Button(
             cabecera, text="Cerrar", style="Small.TButton",
             command=self._cerrar_config,
         ).pack(side="right")
+        ttk.Button(cabecera,text="Importar a SQLite",style="Accent.TButton",command=self._importar_espacio).pack(side="right",padx=8)
 
         contenedor = tk.Frame(ventana, bg=COLOR_FONDO)
         contenedor.pack(fill="both", expand=True, padx=20, pady=(0, 16))
@@ -582,6 +755,7 @@ class Aplicacion:
             self.ventana_config.withdraw()
         self._actualizar_resumen()
         self._cambiar_paso()
+        self._guardar_espacio()
 
     def _abrir_diccionario(self):
         if self.ventana_dic is not None and self.ventana_dic.winfo_exists():
@@ -1085,7 +1259,7 @@ class Aplicacion:
             contenedor, selectmode=tk.EXTENDED, height=12,
             exportselection=False, bg="#F8FAFC", fg=COLOR_TEXTO,
             selectbackground=COLOR_ACENTO_CLARO,
-            selectforeground="#1E3A8A",
+            selectforeground="#17584E",
             relief="flat", borderwidth=0, highlightthickness=1,
             highlightbackground=COLOR_BORDE, highlightcolor=COLOR_ACENTO,
             font=(FUENTE, 10), activestyle="none",
@@ -1192,7 +1366,7 @@ class Aplicacion:
         ).grid(row=1, column=0, sticky="w", pady=(10, 10))
 
         log_marco = tk.Frame(
-            marco, bg="#0F172A", highlightbackground="#1E293B",
+            marco, bg="#18312E", highlightbackground="#24433E",
             highlightthickness=1,
         )
         log_marco.grid(row=2, column=0, sticky="nsew")
@@ -1201,7 +1375,7 @@ class Aplicacion:
 
         self.registro = tk.Text(
             log_marco, height=14, state="disabled", wrap="word",
-            bg="#0F172A", fg="#E2E8F0", insertbackground="#FFFFFF",
+            bg="#18312E", fg="#D8E2DF", insertbackground="#FFFFFF",
             relief="flat", borderwidth=0, highlightthickness=0,
             font=("Consolas", 9), padx=12, pady=10,
         )
@@ -1220,7 +1394,7 @@ class Aplicacion:
 
         tk.Label(
             pie,
-            text="Borradores sin envio automatico.",
+            text="Demo: sin Outlook ni datos reales." if self.es_demo else "Borradores sin envío automático.",
             bg=COLOR_FONDO, fg=COLOR_TEXTO_SUAVE, font=(FUENTE, 9),
         ).grid(row=0, column=0, sticky="w")
 
@@ -1235,8 +1409,8 @@ class Aplicacion:
             command=self._abrir_carpeta,
         ).pack(side="left", padx=(0, 10))
         self.btn_outlook = ttk.Button(
-            acciones, text="Borradores en Outlook",
-            style="Secondary.TButton", command=self._crear_borradores,
+            acciones, text="Vista de grupos (demo)" if self.es_demo else "Borradores en Outlook",
+            style="Secondary.TButton", command=self._revisar_grupos if self.es_demo else self._crear_borradores,
         )
         self.btn_outlook.pack(side="left", padx=(0, 8))
         self.btn_planilla = ttk.Button(
@@ -1326,12 +1500,12 @@ class Aplicacion:
     def _revisar_grupos(self):
         lista = self.var_lista.get().strip()
         grilla_path = self.var_grilla.get().strip()
-        if not lista or not Path(lista).exists():
+        if not self.espacio and (not lista or not Path(lista).exists()):
             messagebox.showwarning(
                 "Falta el listado", "Selecciona el listado de alumnos."
             )
             return
-        if not grilla_path or not Path(grilla_path).exists():
+        if not self.espacio and (not grilla_path or not Path(grilla_path).exists()):
             messagebox.showwarning(
                 "Falta la planilla", "Selecciona la planilla de rotaciones."
             )
@@ -1343,15 +1517,13 @@ class Aplicacion:
             )
             return
         try:
-            maestro = g.cargar_maestro(
-                Path(lista), self.var_hoja_lista.get() or None
-            )
+            maestro = self._maestro_actual()
             catalogo = self._catalogo_seleccionado()
         except Exception as e:
             messagebox.showerror("No se pudo preparar la revision", str(e))
             return
         fuente_actual = (grilla_path, self.var_hoja_grilla.get() or None)
-        if self.grilla_fuente != fuente_actual or not self.grilla:
+        if not self.espacio and (self.grilla_fuente != fuente_actual or not self.grilla):
             self._recargar_rotaciones()
         if not self.grilla:
             messagebox.showerror(
@@ -1359,7 +1531,7 @@ class Aplicacion:
                 "No se pudieron leer las rotaciones de la planilla seleccionada.",
             )
             return
-        salida = self.var_salida.get().strip()
+        salida = self._salida_actual()
         base_salida = Path(salida) if salida else Path(lista).parent
         self.root.config(cursor="watch")
         self.root.update_idletasks()
@@ -1390,9 +1562,10 @@ class Aplicacion:
         ventana.configure(bg=COLOR_FONDO)
 
         con_correo = sum(1 for grupo in grupos if grupo.get("Correo_Tutor"))
+        por_revisar = sum(1 for grupo in grupos if grupo.get("Revisar_Tutor") or grupo.get("Revisar_Alumnos"))
         aviso = (
-            "Alumnos en Para y tutor en CC. Corrige el correo del tutor "
-            "en el tercer Excel y vuelve a revisar."
+            "Verifica alumnos, destinatarios y adjuntos antes de generar borradores. "
+            "Corrige los datos en sus Excel de origen y vuelve a revisar."
         )
         if catalogo:
             aviso += (
@@ -1409,6 +1582,7 @@ class Aplicacion:
                 " No hay catalogo de tutores seleccionado: los correos de "
                 "tutor no se pueden cargar."
             )
+        aviso += f"\n{len(grupos)} grupos · {por_revisar} por revisar antes de los borradores."
         ttk.Label(
             ventana, text=aviso, style="Card.TLabel",
             wraplength=1000, justify="left",
@@ -1452,10 +1626,11 @@ class Aplicacion:
             "tutor+contacto": "Tutor + Contacto",
         }
         arbol.tag_configure("sin_correo", foreground="#B91C1C")
+        arbol.tag_configure("revisar", foreground="#94530A")
         for grupo in grupos:
             origen = grupo.get("Correo_Tutor_Origen", "")
             etiqueta_origen = etiquetas_origen.get(origen) or "Sin coincidencia"
-            etiquetas = () if grupo.get("Correo_Tutor") else ("sin_correo",)
+            etiquetas = ("sin_correo",) if not grupo.get("Correo_Tutor") else (("revisar",) if grupo.get("Revisar_Tutor") or grupo.get("Revisar_Alumnos") else ())
             arbol.insert("", "end", tags=etiquetas, values=(
                 grupo.get("Rotacion", ""),
                 grupo.get("Campo_clinico", ""),
@@ -1464,7 +1639,7 @@ class Aplicacion:
                 grupo.get("Correo_Tutor", ""),
                 etiqueta_origen,
                 "SI" if grupo.get("Adjuntos_Cartas") else "NO",
-                "SI" if grupo.get("Revisar_Tutor") else "NO",
+                "SI" if grupo.get("Revisar_Tutor") or grupo.get("Revisar_Alumnos") else "NO",
             ))
 
         ttk.Button(
@@ -1504,14 +1679,14 @@ class Aplicacion:
         self.grilla = {}
 
         ruta = self.var_grilla.get().strip()
-        if not ruta or not Path(ruta).exists():
+        if not self.espacio and (not ruta or not Path(ruta).exists()):
             self.grilla_fuente = None
             self._actualizar_conteo()
             return
 
         hoja = self.var_hoja_grilla.get() or None
         try:
-            self.grilla = g.parsear_grilla(Path(ruta), hoja)
+            self.grilla = self.espacio.grilla() if self.espacio else g.parsear_grilla(Path(ruta), hoja)
             self.grilla_fuente = (ruta, hoja)
         except Exception as e:
             self._agregar_log(f"No se pudo leer la planilla de rotaciones: {e}")
@@ -1557,13 +1732,15 @@ class Aplicacion:
         lista = self.var_lista.get().strip()
         grilla = self.var_grilla.get().strip()
         template = self.var_plantilla.get().strip()
-        salida = self.var_salida.get().strip()
+        salida = self._salida_actual()
 
         for nombre, ruta in (
             ("listado de alumnos", lista),
             ("planilla de rotaciones", grilla),
             ("template de carta", template),
         ):
+            if self.espacio and nombre != "template de carta":
+                continue
             if not ruta or not Path(ruta).exists():
                 messagebox.showwarning(
                     "Falta un archivo",
@@ -1583,7 +1760,7 @@ class Aplicacion:
             return
 
         try:
-            maestro = g.cargar_maestro(Path(lista), self.var_hoja_lista.get() or None)
+            maestro = self._maestro_actual()
         except Exception as e:
             messagebox.showerror("No se pudo leer el listado", str(e))
             return
@@ -1596,7 +1773,7 @@ class Aplicacion:
             return
 
         fuente_actual = (grilla, self.var_hoja_grilla.get() or None)
-        if self.grilla_fuente != fuente_actual or not self.grilla:
+        if not self.espacio and (self.grilla_fuente != fuente_actual or not self.grilla):
             self._recargar_rotaciones()
         if not self.grilla:
             messagebox.showerror(
@@ -1622,8 +1799,7 @@ class Aplicacion:
         self._preparar_ejecucion(total)
 
         parametros = {
-            "lista": lista,
-            "hoja_lista": self.var_hoja_lista.get() or None,
+            "maestro": maestro,
             "grilla": self.grilla,
             "rotaciones": list(rotaciones),
             "template": template,
@@ -1640,14 +1816,14 @@ class Aplicacion:
     def _generar_planilla(self):
         lista = self.var_lista.get().strip()
         grilla_path = self.var_grilla.get().strip()
-        salida = self.var_salida.get().strip()
+        salida = self._salida_actual()
 
-        if not lista or not Path(lista).exists():
+        if not self.espacio and (not lista or not Path(lista).exists()):
             messagebox.showwarning(
                 "Falta el listado", "Selecciona el listado de alumnos."
             )
             return
-        if not grilla_path or not Path(grilla_path).exists():
+        if not self.espacio and (not grilla_path or not Path(grilla_path).exists()):
             messagebox.showwarning(
                 "Falta la planilla", "Selecciona la planilla de rotaciones."
             )
@@ -1661,7 +1837,7 @@ class Aplicacion:
             return
 
         try:
-            maestro = g.cargar_maestro(Path(lista), self.var_hoja_lista.get() or None)
+            maestro = self._maestro_actual()
         except Exception as e:
             messagebox.showerror("No se pudo leer el listado", str(e))
             return
@@ -1673,7 +1849,7 @@ class Aplicacion:
             return
 
         fuente_actual = (grilla_path, self.var_hoja_grilla.get() or None)
-        if self.grilla_fuente != fuente_actual or not self.grilla:
+        if not self.espacio and (self.grilla_fuente != fuente_actual or not self.grilla):
             self._recargar_rotaciones()
         if not self.grilla:
             messagebox.showerror(
@@ -1796,6 +1972,8 @@ class Aplicacion:
                 messagebox.showinfo("No se pudo abrir", str(e))
 
     def _catalogo_seleccionado(self):
+        if self.espacio:
+            return self.espacio.tutores()
         ruta = self.var_catalogo.get().strip()
         if not ruta:
             return []
@@ -1813,18 +1991,21 @@ class Aplicacion:
         return registros
 
     def _crear_borradores(self):
+        if self.es_demo:
+            messagebox.showinfo("Modo demo", "No se conecta a Outlook en modo demostracion.")
+            return
         if self.ejecutando:
             return
 
         lista = self.var_lista.get().strip()
         grilla_path = self.var_grilla.get().strip()
 
-        if not lista or not Path(lista).exists():
+        if not self.espacio and (not lista or not Path(lista).exists()):
             messagebox.showwarning(
                 "Falta el listado", "Selecciona el listado de alumnos."
             )
             return
-        if not grilla_path or not Path(grilla_path).exists():
+        if not self.espacio and (not grilla_path or not Path(grilla_path).exists()):
             messagebox.showwarning(
                 "Falta la planilla", "Selecciona la planilla de rotaciones."
             )
@@ -1838,9 +2019,7 @@ class Aplicacion:
             return
 
         try:
-            maestro = g.cargar_maestro(
-                Path(lista), self.var_hoja_lista.get() or None
-            )
+            maestro = self._maestro_actual()
         except Exception as e:
             messagebox.showerror("No se pudo leer el listado", str(e))
             return
@@ -1852,7 +2031,7 @@ class Aplicacion:
             return
 
         fuente_actual = (grilla_path, self.var_hoja_grilla.get() or None)
-        if self.grilla_fuente != fuente_actual or not self.grilla:
+        if not self.espacio and (self.grilla_fuente != fuente_actual or not self.grilla):
             self._recargar_rotaciones()
         if not self.grilla:
             messagebox.showerror(
@@ -1881,7 +2060,7 @@ class Aplicacion:
             messagebox.showerror("No se pudo leer el catalogo de tutores", str(e))
             return
 
-        salida = self.var_salida.get().strip()
+        salida = self._salida_actual()
         base_salida = Path(salida) if salida else Path(lista).parent
         modos = {
             "Por grupo: presentacion + recordatorio":
@@ -2023,9 +2202,7 @@ class Aplicacion:
             )
 
             self._log("Cargando listado de alumnos...")
-            maestro = g.cargar_maestro(
-                Path(parametros["lista"]), parametros["hoja_lista"]
-            )
+            maestro = parametros["maestro"]
             self._log(f"{len(maestro)} alumnos cargados.")
 
             Path(parametros["salida"]).mkdir(parents=True, exist_ok=True)
@@ -2151,7 +2328,7 @@ class Aplicacion:
     # ACCIONES FINALES
     # ------------------------------------------------------------------
     def _abrir_carpeta(self):
-        ruta = self.var_salida.get().strip()
+        ruta = self._salida_actual()
         if ruta and Path(ruta).exists():
             os.startfile(ruta)
         else:
@@ -2164,6 +2341,11 @@ class Aplicacion:
                 "Todavia se estan generando cartas. Deseas salir de todas formas?",
             ):
                 return
+        try:
+            self._guardar_espacio()
+        except Exception as e:
+            messagebox.showerror("No se pudo guardar",str(e))
+            return
         self.root.destroy()
 
 
@@ -2179,7 +2361,7 @@ def _activar_dpi():
 def main():
     _activar_dpi()
     root = tk.Tk()
-    Aplicacion(root)
+    Aplicacion(root, demo="--demo" in sys.argv[1:])
     root.mainloop()
 
 

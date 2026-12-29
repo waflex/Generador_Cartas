@@ -1,0 +1,182 @@
+"""Editor de calendario y registros locales para el espacio SQLite."""
+import calendar
+from datetime import date
+import tkinter as tk
+from tkinter import ttk, messagebox
+
+from espacio_trabajo import fechas_rotacion
+import generar_cartas as g
+
+MESES = ("Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre")
+
+
+class EditorEspacio:
+    def __init__(self, root, espacio, al_guardar):
+        self.espacio, self.al_guardar = espacio, al_guardar
+        self.ventana = tk.Toplevel(root)
+        self.ventana.title("Espacio de trabajo · Calendario y registros")
+        self.ventana.geometry("1040x700")
+        self.ventana.minsize(900,580)
+        self.ventana.transient(root)
+        self.ventana.grab_set()
+        ttk.Label(self.ventana,text="Planificación de prácticas",style="Title.TLabel").pack(anchor="w",padx=20,pady=(16,0))
+        ttk.Label(self.ventana,text="Los cambios se guardan en SQLite. Los Excel originales quedan intactos.",style="Subtitle.TLabel").pack(anchor="w",padx=20,pady=(0,12))
+        self.tabs=ttk.Notebook(self.ventana)
+        self.tabs.pack(fill="both",expand=True,padx=20,pady=(0,20))
+        self.cal=ttk.Frame(self.tabs,padding=12);self.tabs.add(self.cal,text="Calendario y grupos")
+        self.alumnos=ttk.Frame(self.tabs,padding=12);self.tabs.add(self.alumnos,text="Alumnos")
+        self.tutores=ttk.Frame(self.tabs,padding=12);self.tabs.add(self.tutores,text="Tutores")
+        self.rot=tk.StringVar()
+        self.inicio=tk.StringVar();self.fin=tk.StringVar();self.campo=tk.StringVar();self.alumno=tk.StringVar()
+        datos=self.espacio.grilla()
+        fechas=[f for inf in datos.values() for f in fechas_rotacion(inf["fecha_str"])[:1]]
+        inicial=min(fechas) if fechas else date.today()
+        self.anio,self.mes=inicial.year,inicial.month
+        self._construir_calendario()
+        self._construir_alumnos()
+        self._construir_tutores()
+        if datos:
+            self.rot.set(g.ordenar_rotaciones(datos)[0]); self._seleccionar_rotacion()
+        self._dibujar()
+
+    def _construir_calendario(self):
+        self.cal.columnconfigure(0,weight=3);self.cal.columnconfigure(1,weight=2);self.cal.rowconfigure(1,weight=1)
+        nav=ttk.Frame(self.cal);nav.grid(row=0,column=0,sticky="ew",pady=(0,8))
+        ttk.Button(nav,text="‹",command=lambda:self._mover(-1)).pack(side="left")
+        self.titulo=ttk.Label(nav,font=("Segoe UI",14,"bold"));self.titulo.pack(side="left",padx=12)
+        ttk.Button(nav,text="›",command=lambda:self._mover(1)).pack(side="left")
+        self.grid=ttk.Frame(self.cal);self.grid.grid(row=1,column=0,sticky="nsew",padx=(0,12))
+        for col in range(7):self.grid.columnconfigure(col,weight=1,uniform="dias")
+        for row in range(1,7):self.grid.rowconfigure(row,weight=1)
+        panel=ttk.Frame(self.cal,padding=8);panel.grid(row=0,column=1,rowspan=2,sticky="nsew")
+        panel.columnconfigure(1,weight=1);panel.rowconfigure(6,weight=1)
+        ttk.Label(panel,text="Editar rotación",font=("Segoe UI",13,"bold")).grid(row=0,column=0,columnspan=2,sticky="w")
+        ttk.Label(panel,text="Rotación").grid(row=1,column=0,sticky="w")
+        self.combo_rot=ttk.Combobox(panel,textvariable=self.rot,values=g.ordenar_rotaciones(self.espacio.grilla()),state="readonly")
+        self.combo_rot.grid(row=1,column=1,sticky="ew",pady=4);self.combo_rot.bind("<<ComboboxSelected>>",lambda e:self._seleccionar_rotacion())
+        ttk.Label(panel,text="Inicio (DD-MM-AAAA)").grid(row=2,column=0,sticky="w")
+        ttk.Entry(panel,textvariable=self.inicio).grid(row=2,column=1,sticky="ew",pady=4)
+        ttk.Label(panel,text="Fin (opcional)").grid(row=3,column=0,sticky="w")
+        ttk.Entry(panel,textvariable=self.fin).grid(row=3,column=1,sticky="ew",pady=4)
+        ttk.Button(panel,text="Guardar fechas",style="Accent.TButton",command=self._guardar_fecha).grid(row=4,column=0,columnspan=2,sticky="ew",pady=(4,8))
+        ttk.Label(panel,text="Grupos asignados (campo · alumno)").grid(row=5,column=0,columnspan=2,sticky="w")
+        self.grupos=ttk.Treeview(panel,columns=("campo","alumno"),show="headings",height=7)
+        self.grupos.heading("campo",text="Campo clínico");self.grupos.heading("alumno",text="Alumno")
+        self.grupos.column("campo",width=120);self.grupos.column("alumno",width=150)
+        self.grupos.grid(row=6,column=0,columnspan=2,sticky="nsew",pady=(4,6))
+        ttk.Button(panel,text="Quitar asignación",command=self._quitar).grid(row=7,column=0,columnspan=2,sticky="ew",pady=3)
+        ttk.Label(panel,text="Campo").grid(row=8,column=0,sticky="w")
+        self.combo_campos=ttk.Combobox(panel,textvariable=self.campo)
+        self.combo_campos.grid(row=8,column=1,sticky="ew",pady=3)
+        ttk.Label(panel,text="Alumno").grid(row=9,column=0,sticky="w")
+        ttk.Combobox(panel,textvariable=self.alumno,state="readonly",values=[a["nombre_original"] for a in self.espacio.maestro().values()]).grid(row=9,column=1,sticky="ew",pady=3)
+        ttk.Button(panel,text="Añadir a rotación",style="Secondary.TButton",command=self._asignar).grid(row=10,column=0,columnspan=2,sticky="ew",pady=4)
+        ttk.Label(panel,text="Haz clic en un día para cambiar el inicio; confirma con Guardar fechas.",wraplength=280).grid(row=11,column=0,columnspan=2,sticky="w",pady=6)
+        self.alerta=ttk.Label(self.cal,wraplength=600)
+        self.alerta.grid(row=2,column=0,sticky="w",pady=6)
+
+    def _mover(self,delta):
+        self.mes+=delta
+        if self.mes==0:self.mes=12;self.anio-=1
+        if self.mes==13:self.mes=1;self.anio+=1
+        self._dibujar()
+
+    def _dibujar(self):
+        for w in self.grid.winfo_children():w.destroy()
+        self.titulo.config(text=f"{MESES[self.mes-1]} {self.anio}")
+        dias=("Lun","Mar","Mié","Jue","Vie","Sáb","Dom")
+        for col,nombre in enumerate(dias):ttk.Label(self.grid,text=nombre,anchor="center").grid(row=0,column=col,sticky="ew",pady=4)
+        rotaciones=self.espacio.grilla()
+        for i,semana in enumerate(calendar.Calendar().monthdayscalendar(self.anio,self.mes),1):
+            for j,dia in enumerate(semana):
+                if not dia:continue
+                fecha=date(self.anio,self.mes,dia)
+                codigos=[]
+                for codigo,info in rotaciones.items():
+                    fs=fechas_rotacion(info["fecha_str"])
+                    if fs and (fs[0]==fecha or (len(fs)>1 and 0 <= (fs[-1]-fs[0]).days <= 90 and fs[0]<=fecha<=fs[-1])):codigos.append(codigo)
+                text=str(dia)+("\n"+" · ".join(codigos) if codigos else "")
+                ttk.Button(self.grid,text=text,style="Secondary.TButton" if codigos else "TButton",
+                           command=lambda dia=dia,cs=codigos:self._dia(dia,cs)).grid(row=i,column=j,sticky="nsew",padx=2,pady=2)
+        anomalas=[]
+        for codigo,info in rotaciones.items():
+            fs=fechas_rotacion(info["fecha_str"])
+            if not fs or (len(fs)>1 and (fs[-1]<fs[0] or (fs[-1]-fs[0]).days>90)):anomalas.append(codigo)
+        self.alerta.configure(text="Fechas para revisar: "+", ".join(anomalas) if anomalas else "Selecciona una rotación o mueve su fecha desde el calendario.")
+
+    def _dia(self,dia,codigos):
+        if codigos:self.rot.set(codigos[0]);self._seleccionar_rotacion()
+        elif self.rot.get():self.inicio.set(date(self.anio,self.mes,dia).strftime("%d-%m-%Y"))
+
+    def _seleccionar_rotacion(self):
+        info=self.espacio.grilla().get(self.rot.get(),{})
+        fs=fechas_rotacion(info.get("fecha_str",""))
+        self.inicio.set(fs[0].strftime("%d-%m-%Y") if fs else "")
+        self.fin.set(fs[-1].strftime("%d-%m-%Y") if len(fs)>1 else "")
+        for item in self.grupos.get_children():self.grupos.delete(item)
+        for campo,nombres in info.get("campos",{}).items():
+            for nombre in nombres:self.grupos.insert("", "end",values=(campo,nombre))
+        campos=sorted(set(info.get("campos",{}))|{t["campo"] for t in self.espacio.tutores()})
+        self.combo_campos["values"]=campos
+        if campos and self.campo.get() not in campos:self.campo.set(campos[0])
+
+    def _guardar_fecha(self):
+        try:self.espacio.actualizar_rotacion(self.rot.get(),self.inicio.get(),self.fin.get())
+        except Exception as e:messagebox.showerror("Fecha inválida",str(e),parent=self.ventana);return
+        self.al_guardar();self._dibujar()
+
+    def _asignar(self):
+        try:self.espacio.asignar(self.rot.get(),self.campo.get(),self.alumno.get())
+        except Exception as e:messagebox.showerror("No se pudo asignar",str(e),parent=self.ventana);return
+        self.al_guardar();self._seleccionar_rotacion();self._dibujar()
+
+    def _quitar(self):
+        seleccion=self.grupos.selection()
+        if not seleccion:return
+        campo,nombre=self.grupos.item(seleccion[0],"values")
+        if messagebox.askyesno("Quitar asignación",f"¿Quitar {nombre} de {self.rot.get()}?",parent=self.ventana):
+            self.espacio.quitar(self.rot.get(),campo,nombre);self.al_guardar();self._seleccionar_rotacion()
+
+    def _construir_alumnos(self):
+        lista=ttk.Treeview(self.alumnos,columns=("nombre","correo","area","tipo"),show="headings")
+        for c,t in zip(("nombre","correo","area","tipo"),("Alumno","Correo","Área","Tipo de práctica")):lista.heading(c,text=t);lista.column(c,width=150)
+        lista.pack(fill="both",expand=True); formulario=ttk.Frame(self.alumnos,padding=8);formulario.pack(fill="x")
+        valores={k:tk.StringVar() for k in ("correo","area","tipo")}
+        for i,(k,variable) in enumerate(valores.items()):
+            ttk.Label(formulario,text=k.title()).grid(row=0,column=i,sticky="w")
+            ttk.Entry(formulario,textvariable=variable).grid(row=1,column=i,sticky="ew",padx=(0,8));formulario.columnconfigure(i,weight=1)
+        def cargar():
+            for i in lista.get_children():lista.delete(i)
+            for k,a in self.espacio.maestro().items():lista.insert("", "end",iid=k,values=(a["nombre_original"],a["correo"],a["area"],a["tipo"]))
+        def seleccionar(e):
+            if lista.selection():
+                a=self.espacio.maestro()[lista.selection()[0]]
+                for k,v in valores.items():v.set(a[k])
+        def guardar():
+            if not lista.selection():return
+            self.espacio.actualizar_alumno(lista.selection()[0],*(valores[k].get() for k in ("correo","area","tipo")));self.al_guardar();cargar()
+        lista.bind("<<TreeviewSelect>>",seleccionar)
+        ttk.Button(formulario,text="Guardar alumno",style="Accent.TButton",command=guardar).grid(row=1,column=3)
+        cargar()
+
+    def _construir_tutores(self):
+        lista=ttk.Treeview(self.tutores,columns=("campo","tutor","correo","origen"),show="headings")
+        for c,t in zip(("campo","tutor","correo","origen"),("Campo","Tutor","Correo elegido","Origen")):lista.heading(c,text=t);lista.column(c,width=150)
+        lista.pack(fill="both",expand=True);formulario=ttk.Frame(self.tutores,padding=8);formulario.pack(fill="x")
+        valores={k:tk.StringVar() for k in ("tutor","correo","contacto")}
+        for i,(k,variable) in enumerate(valores.items()):
+            ttk.Label(formulario,text=k.title()).grid(row=0,column=i,sticky="w")
+            ttk.Entry(formulario,textvariable=variable).grid(row=1,column=i,sticky="ew",padx=(0,8));formulario.columnconfigure(i,weight=1)
+        def cargar():
+            for i in lista.get_children():lista.delete(i)
+            for i,t in enumerate(self.espacio.tutores()):lista.insert("","end",iid=str(i),values=(t["campo"],t["tutor"],t["correo_tutor"],t["correo_tutor_origen"]))
+        def seleccionar(e):
+            if lista.selection():
+                t=self.espacio.tutores()[int(lista.selection()[0])]
+                valores["tutor"].set(t["tutor_texto"]);valores["correo"].set(t["correo_tutor_texto"]);valores["contacto"].set(t["contacto"])
+        def guardar():
+            if not lista.selection():return
+            self.espacio.actualizar_tutor(int(lista.selection()[0]),*(valores[k].get() for k in ("tutor","correo","contacto")));self.al_guardar();cargar()
+        lista.bind("<<TreeviewSelect>>",seleccionar)
+        ttk.Button(formulario,text="Guardar tutor",style="Accent.TButton",command=guardar).grid(row=1,column=3)
+        cargar()
